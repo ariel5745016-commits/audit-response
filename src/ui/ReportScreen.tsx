@@ -1,0 +1,171 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { STATUS_LABEL, emptyResponse, summarize, type Finding, type FindingResponse, type Report } from '../model';
+import { saveReport } from '../store';
+import { ProgressBar } from './ProgressBar';
+import { FindingSheet } from './FindingSheet';
+import { useBlobUrl } from './useBlobUrl';
+import { canShareFile, sharePdf, downloadPdf } from '../export/deliver';
+
+type Filter = 'all' | 'none' | 'done' | 'partial' | 'notdone' | 'repeat';
+const FILTERS: [Filter, string][] = [
+  ['all', 'הכל'],
+  ['none', 'ממתין לתגובה'],
+  ['done', 'טופל'],
+  ['partial', 'חלקית'],
+  ['notdone', 'לא טופל'],
+  ['repeat', 'חוזרים'],
+];
+
+interface Props { report: Report; onChange: (r: Report) => void }
+
+export function ReportScreen({ report, onChange }: Props) {
+  const [filter, setFilter] = useState<Filter>('all');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [pdf, setPdf] = useState<{ blob: Blob; name: string } | null>(null);
+  const saveTimer = useRef<number>(undefined);
+  const pending = useRef<Report | null>(null);
+
+  const flushSave = () => {
+    clearTimeout(saveTimer.current);
+    if (pending.current) saveReport(pending.current);
+    pending.current = null;
+  };
+
+  // Never lose a debounced note edit when leaving the screen or backgrounding the app.
+  useEffect(() => {
+    const onHide = () => document.visibilityState === 'hidden' && flushSave();
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      flushSave();
+    };
+  }, []);
+
+  const setResponse = (id: string, resp: FindingResponse, immediate = false) => {
+    const next = { ...report, responses: { ...report.responses, [id]: resp } };
+    onChange(next);
+    pending.current = next;
+    clearTimeout(saveTimer.current);
+    if (immediate) flushSave();
+    else saveTimer.current = window.setTimeout(flushSave, 400);
+  };
+
+  const shown = useMemo(
+    () =>
+      report.findings.filter((f) => {
+        const st = report.responses[f.id]?.status;
+        if (filter === 'all') return true;
+        if (filter === 'none') return !st;
+        if (filter === 'repeat') return f.isRepeat;
+        return st === filter;
+      }),
+    [report, filter],
+  );
+
+  const s = summarize(report);
+  const open = report.findings.find((f) => f.id === openId);
+
+  async function onExport() {
+    setExporting(true);
+    try {
+      const { exportPdf } = await import('../export/exportPdf');
+      const blob = await exportPdf(report);
+      const name = `מענה ${report.header.reportNumber} ${report.header.projectNumber}`.replace(/\s+/g, ' ').trim() + '.pdf';
+      setPdf({ blob, name });
+    } catch (e) {
+      console.error(e);
+      alert('הפקת הדוח נכשלה. נסה שוב.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <div className="screen">
+      <header className="topbar sticky">
+        <div className="topbar-row">
+          <a href="#" className="back" aria-label="חזרה לרשימה">→</a>
+          <div className="topbar-title">
+            <h1>{report.header.projectName}</h1>
+            <div className="sub">
+              {report.header.auditType} · דיווח {report.header.reportNumber} · {report.header.auditDate}
+            </div>
+          </div>
+        </div>
+        <ProgressBar report={report} showLegend />
+        <nav className="filters">
+          {FILTERS.map(([k, label]) => (
+            <button key={k} className={'chip' + (filter === k ? ' active' : '')} onClick={() => setFilter(k)}>
+              {label}
+              {k === 'none' && s.none ? ` (${s.none})` : ''}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <main className="content cards">
+        {shown.length === 0 && <p className="empty">אין ממצאים בסינון הזה.</p>}
+        {shown.map((f) => (
+          <FindingCard key={f.id} f={f} resp={report.responses[f.id]} onOpen={() => setOpenId(f.id)} />
+        ))}
+      </main>
+
+      <footer className="bottombar">
+        <button className="btn-primary big" disabled={exporting} onClick={onExport}>
+          {exporting ? 'מפיק דוח…' : '📄 הפק דוח מענה'}
+        </button>
+      </footer>
+
+      {open && (
+        <FindingSheet
+          finding={open}
+          resp={report.responses[open.id] ?? emptyResponse()}
+          onChange={(r, immediate) => setResponse(open.id, r, immediate)}
+          onClose={() => setOpenId(null)}
+        />
+      )}
+
+      {pdf && (
+        <div className="sheet-backdrop" onClick={() => setPdf(null)}>
+          <div className="sheet small" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <h2 className="sheet-title">דוח המענה מוכן</h2>
+            <p className="hint">{pdf.name}</p>
+            {canShareFile(pdf.blob, pdf.name) && (
+              <button className="btn-primary big" onClick={() => sharePdf(pdf.blob, pdf.name).catch(() => {})}>
+                📤 שתף (וואטסאפ / מייל)
+              </button>
+            )}
+            <button className="btn-secondary big" onClick={() => downloadPdf(pdf.blob, pdf.name)}>⬇ הורד PDF</button>
+            <button className="btn-text" onClick={() => setPdf(null)}>סגור</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FindingCard({ f, resp, onOpen }: { f: Finding; resp?: FindingResponse; onOpen: () => void }) {
+  const thumb = useBlobUrl(resp?.photos[0]?.blob);
+  const st = resp?.status;
+  return (
+    <button className={`finding-card ${st ?? 'none'}`} onClick={onOpen}>
+      <div className="fc-main">
+        <div className="fc-top">
+          <span className="num-badge">{f.num}</span>
+          {f.isRepeat && <span className="repeat-tag">חוזר ×{f.repeatCount}</span>}
+          <span className={`status-tag ${st ?? 'none'}`}>{st ? STATUS_LABEL[st] : 'ממתין'}</span>
+        </div>
+        <p className="fc-desc">{f.description}</p>
+        <div className="fc-due">יעד: {f.dueDate || '—'}{resp?.note ? ' · 📝' : ''}</div>
+      </div>
+      {thumb && (
+        <div className="fc-thumb">
+          <img src={thumb} alt="" />
+          {resp!.photos.length > 1 && <span className="thumb-count">{resp!.photos.length}</span>}
+        </div>
+      )}
+    </button>
+  );
+}

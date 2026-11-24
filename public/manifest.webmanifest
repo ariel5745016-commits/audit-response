@@ -1,0 +1,12 @@
+{
+  "name": "מענה לדוחות מבדק",
+  "short_name": "מענה מבדק",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f2f4f7",
+  "theme_color": "#1f4e79",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
