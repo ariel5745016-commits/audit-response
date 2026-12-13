@@ -1,4 +1,4 @@
-import { contentEnd, regionImages } from '../pdf/layout';
+import { borderBelow, contentEnd, regionImages } from '../pdf/layout';
 import type { PageLayout, Rect, Region } from '../pdf/types';
 
 export const PAD = 8;
@@ -52,6 +52,17 @@ export function boxBelow(w: number, headH: number, ratios: number[], maxH: numbe
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
+/** The visible outline of a shape: an answer may lie inside a frame but never across its border. */
+const outline = (s: Rect): Rect[] =>
+  s.w <= 3 || s.h <= 3
+    ? [{ x: s.x, y: s.y, w: Math.max(s.w, 0.5), h: Math.max(s.h, 0.5) }]
+    : [
+        { x: s.x, y: s.y, w: s.w, h: 0.5 },
+        { x: s.x, y: s.y + s.h, w: s.w, h: 0.5 },
+        { x: s.x, y: s.y, w: 0.5, h: s.h },
+        { x: s.x + s.w, y: s.y, w: 0.5, h: s.h },
+      ];
+
 /** Empty areas next to the finding's original photos, widest first. */
 export function freeAreas(pages: PageLayout[], region: Region, taken: Map<number, Rect[]>): (Rect & { page: number })[] {
   const out: (Rect & { page: number })[] = [];
@@ -62,6 +73,7 @@ export function freeAreas(pages: PageLayout[], region: Region, taken: Map<number
     const obstacles: Rect[] = [
       ...p.items.filter((i) => i.str.trim()).map((i) => ({ x: i.x, y: i.y - 10, w: i.w, h: 14 })),
       ...p.images,
+      ...p.shapes.flatMap(outline),
       ...(taken.get(im.page) ?? []),
     ];
     for (const [x0, x1] of [[MARGIN, im.x - 10], [im.x + im.w + 10, p.width - MARGIN]]) {
@@ -88,7 +100,8 @@ export function cutPage(p: PageLayout, starts: number[], answers: { index: numbe
     (m) => m.b > top && m.a < p.footerTop,
   );
   // Nothing is drawn below the last mark, so the empty tail of the page is free for answers.
-  const tail = Math.min(p.footerTop, Math.max(top, ...marks.map((m) => m.b)) + 8);
+  const last = Math.max(top, ...marks.map((m) => m.b));
+  const tail = Math.min(p.footerTop, (borderBelow(p, last) ?? last + 2) + 1);
   const ys = [...new Set([top, ...starts.filter((y) => inside(y) && y < tail), ...answers.map((a) => Math.min(a.y, tail)), tail])].sort((a, b) => a - b);
   const out: Segment[] = [];
   for (let i = 0; i + 1 < ys.length; i++) {

@@ -24,7 +24,7 @@ describe('locating findings on the original pages', () => {
     for (const p of pages.slice(1)) {
       expect(p.headerBottom).toBeGreaterThan(85);
       expect(p.headerBottom).toBeLessThan(105);
-      expect(Math.round(p.footerTop)).toBe(744);
+      expect(Math.round(p.footerTop)).toBe(743); // the footer graphic starts at 744
     }
   });
 

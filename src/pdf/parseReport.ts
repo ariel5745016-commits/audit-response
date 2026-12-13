@@ -27,9 +27,10 @@ function parseHeader(p: PageItems | undefined): ReportHeader {
   const top = toLines(p.items.filter((i) => i.y < 120)).map(lineText);
   h.auditType = top[0] ?? '';
   const rest = top.slice(1).join(' ');
-  h.projectNumber = rest.match(/PR\d+/)?.[0] ?? '';
+  const PROJECT = /PR\s?\d+/;
+  h.projectNumber = rest.match(PROJECT)?.[0].replace(/\s/, '') ?? '';
   h.reportNumber = rest.match(/דיווח\s*-?\s*(\d+)/)?.[1] ?? rest.match(/(\d+)\s*-?\s*דיווח/)?.[1] ?? '';
-  h.projectName = clean(rest.replace(/PR\d+/, '').split('|')[0]).replace(/^[–-]\s*|\s*[–-]$/g, '');
+  h.projectName = clean(rest.replace(PROJECT, '').split('|')[0]).replace(/^[–-]\s*|\s*[–-]$/g, '');
   const lines = toLines(p.items).map(lineText);
   const dateLine = lines.find((l) => /ביצוע/.test(l) && DATE_RE.test(l)) ?? lines.find((l) => DATE_RE.test(l));
   h.auditDate = dateLine?.match(DATE_RE)?.[0] ?? '';
@@ -55,12 +56,17 @@ const cellText = (items: TextItem[], col: Range) =>
 
 /** Repair artifacts of visual-order extraction in Hebrew text. */
 export function tidyHebrew(s: string): string {
+  // Brackets are mirrored in right-to-left text, so some files yield ")text(".
+  const first = s.search(/[()]/);
+  const mirrored = first >= 0 && s[first] === ')' && s.indexOf('(', first) > 0;
+  const swapped = mirrored ? s.replace(/[()]/g, (c) => (c === '(' ? ')' : '(')) : s;
   return clean(
-    s
-      .replace(/(^|\s),(\d+)(?=\s|$)/g, '$1$2,') // ",123" -> "123,"
+    swapped
       .replace(/(\S)\s+([‘’'׳])\s+(?=\S)/g, '$1$2') // "ג ‘ ירפה" -> "ג‘ירפה"
+      .replace(/([א-ת])\s+(["״])\s+([א-ת])(?![א-ת])/g, '$1$2$3') // 'חז " ל' -> 'חז"ל'
       .replace(/‘|’/g, "'")
-      .replace(/\s+([,.;:])/g, '$1'), // "מילה ," -> "מילה,"
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+([,.;:)])/g, '$1'), // "מילה ," -> "מילה,"
   );
 }
 
@@ -76,7 +82,7 @@ export function parseReport(pages: PageItems[]): ParsedReport {
   const findings: ParsedFinding[] = [];
   let inTable = false;
   // A row may continue across a page break: keep it open until the next anchor.
-  let open: { num: number; items: TextItem[] } | null = null;
+  let open: { num: number; page: number; items: TextItem[] } | null = null;
 
   const flush = () => {
     if (!open) return;
@@ -102,17 +108,24 @@ export function parseReport(pages: PageItems[]): ParsedReport {
     // Body starts below the page title and, if present, below the column-header row.
     let top = 115;
     if (hasHeader) {
-      const hdr = p.items.filter((i) => i.y < 260 && /^(המשימה|חזרות|נדרש|חוזר|ליקוי)$/.test(i.str.trim()));
+      // The same words also appear in the findings, so look only above the first row number.
+      const firstRow = Math.min(...p.items.filter((i) => i.y > top && i.x >= COLS.num && /^\d+$/.test(i.str.trim())).map((i) => i.y));
+      const hdr = p.items.filter((i) => i.y < Math.min(260, firstRow - 3) && /^(המשימה|חזרות|נדרש|חוזר|ליקוי)$/.test(i.str.trim()));
       top = Math.max(...hdr.map((i) => i.y)) + 5;
     }
     const body = p.items.filter((i) => i.y > top && i.y < p.height - 30 && i.str.trim());
     const anchors = body.filter((i) => i.x >= COLS.num && /^\d+$/.test(i.str.trim())).sort((a, b) => a.y - b.y);
     const firstY = anchors[0]?.y ?? Infinity;
-    if (open) (open as { items: TextItem[] }).items.push(...body.filter((i) => i.y < firstY - 3));
+    if (open) {
+      // Keep the continuation below the row's first part when its lines are sorted by height.
+      const o = open as { page: number; items: TextItem[] };
+      const shift = (p.page - o.page) * 10000;
+      o.items.push(...body.filter((i) => i.y < firstY - 3).map((i) => ({ ...i, y: i.y + shift })));
+    }
     anchors.forEach((a, idx) => {
       flush();
       const end = anchors[idx + 1]?.y ?? Infinity;
-      open = { num: Number(a.str.trim()), items: body.filter((i) => i !== a && i.y >= a.y - 3 && i.y < end - 3) };
+      open = { num: Number(a.str.trim()), page: p.page, items: body.filter((i) => i !== a && i.y >= a.y - 3 && i.y < end - 3) };
     });
   }
   flush();

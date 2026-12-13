@@ -44,6 +44,8 @@ export interface Report {
   confirmed: boolean;
   header: ReportHeader;
   findings: Finding[];
+  /** Doubts raised while reading the PDF, shown on the confirm screen. */
+  warnings?: string[];
   responses: Record<string, FindingResponse>;
 }
 

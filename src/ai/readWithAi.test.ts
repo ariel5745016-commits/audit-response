@@ -6,7 +6,7 @@ import type { PageLayout } from '../pdf/types';
 const line = (y: number, str: string) => ({ x: 400, y, w: 100, str });
 const photo = (y: number) => ({ x: 300, y, w: 120, h: 90 });
 const page = (n: number, items: PageLayout['items'], images: PageLayout['images']): PageLayout => ({
-  page: n, width: 595, height: 842, items, images, headerBottom: 0, footerTop: 842, editable: true,
+  page: n, width: 595, height: 842, items, images, headerBottom: 0, footerTop: 842, editable: true, shapes: [], borders: [],
 });
 const pages = [
   page(1, [line(50, 'דוח סיור 77 טלפון 050-1234567'), line(100, 'ליקוי א פיגום ללא מעקה'), line(115, 'לביצוע עד 05.12.2026'), line(300, 'ליקוי ב כבל חשמל במעבר')], [photo(130)]),
@@ -16,6 +16,11 @@ const lines = buildLines(pages);
 const answer = (findings: object[]) => JSON.stringify({ header: { reportNumber: '77' }, findings });
 
 describe('reading an unknown report with AI', () => {
+  it('hides ID numbers', () => {
+    expect(maskContacts('ישראל ישראלי | ת.ז: 012345678')).toBe('ישראל ישראלי | ת.ז: [ת.ז]');
+    expect(maskContacts('תוכנית 312345678')).toBe('תוכנית 312345678');
+  });
+
   it('numbers the lines and hides contact details', () => {
     expect(lines.map((l) => l.id)).toEqual([1, 2, 3, 4, 5]);
     const prompt = buildPrompt(lines);

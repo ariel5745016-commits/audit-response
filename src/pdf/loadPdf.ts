@@ -5,12 +5,13 @@ import { extractItems } from './extractItems';
 import { buildLayout, regionImages } from './layout';
 import { locateTemplateFindings } from './detailRows';
 import { parseReport, type ParsedFinding } from './parseReport';
+import { readKnownTemplate } from './templates';
 import type { PageLayout, Region } from './types';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export interface LoadedFinding extends ParsedFinding { region?: Region; originals?: Blob[] }
-export interface LoadedReport { header: ReportHeader; findings: LoadedFinding[] }
+export interface LoadedReport { header: ReportHeader; findings: LoadedFinding[]; warnings: string[] }
 
 async function withDoc<T>(file: Blob, fn: (doc: pdfjs.PDFDocumentProxy) => Promise<T>): Promise<T> {
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
@@ -26,15 +27,17 @@ const layoutOf = async (doc: pdfjs.PDFDocumentProxy) =>
 
 export const readLayout = (file: Blob): Promise<PageLayout[]> => withDoc(file, layoutOf);
 
-/** Read a report in the known template. Unknown templates come back with no findings. */
+/** Read a report in one of the known templates. Unknown templates come back with no findings and go to the AI screen. */
 export function parsePdfFile(file: Blob): Promise<LoadedReport> {
   return withDoc(file, async (doc) => {
     const pages = await layoutOf(doc);
+    const known = readKnownTemplate(pages);
+    if (known) return { ...known, findings: await addOriginals(doc, pages, known.findings) };
     const { header, findings } = parseReport(pages);
     // Header fields are read by position too, so they are only guesses in an unknown template.
-    if (!findings.length) return { header: { auditType: '', projectNumber: '', projectName: '', reportNumber: '', auditDate: '' }, findings: [] };
+    if (!findings.length) return { header: { auditType: '', projectNumber: '', projectName: '', reportNumber: '', auditDate: '' }, findings: [], warnings: [] };
     const regions = locateTemplateFindings(pages, findings);
-    return { header, findings: await addOriginals(doc, pages, findings.map((f, i) => ({ ...f, region: regions[i] }))) };
+    return { header, findings: await addOriginals(doc, pages, findings.map((f, i) => ({ ...f, region: regions[i] }))), warnings: [] };
   });
 }
 

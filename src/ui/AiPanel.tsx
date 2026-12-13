@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { uid, type Report } from '../model';
 import { getSource } from '../store';
 import { getKey, setKey } from '../ai/key';
@@ -10,6 +10,15 @@ export function AiPanel({ report, onResult }: Props) {
   const [editKey, setEditKey] = useState(!key);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // The panel closes when the list is approved; a late answer must not replace a report already being answered.
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
 
   async function run() {
     if (report.findings.length && !confirm('הקריאה עם AI תחליף את רשימת הממצאים הנוכחית. להמשיך?')) return;
@@ -30,6 +39,7 @@ export function AiPanel({ report, onResult }: Props) {
       }
       const findings = await attachOriginals(source, pages, res.findings);
       setKey(key);
+      if (!open.current) return;
       const h = res.header;
       onResult({
         ...report,
@@ -41,6 +51,7 @@ export function AiPanel({ report, onResult }: Props) {
           auditDate: h.auditDate || report.header.auditDate,
         },
         findings: findings.map((f) => ({ ...f, id: uid() })),
+        warnings: [],
       });
     } catch (e) {
       console.error(e);

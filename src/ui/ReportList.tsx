@@ -28,6 +28,7 @@ export function ReportList() {
         confirmed: false,
         header: parsed.header,
         findings: parsed.findings.map((f) => ({ ...f, id: uid() })),
+        warnings: parsed.warnings,
         responses: {},
       };
       await saveSource(r.id, file);

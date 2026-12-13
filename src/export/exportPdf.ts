@@ -24,9 +24,9 @@ function pageHeader(r: Report) {
   const h = r.header;
   return `
     <div class="xp-header">
-      <div class="xp-h1">${esc(h.auditType)} – מענה לממצאים</div>
+      <div class="xp-h1">${h.auditType ? `${esc(h.auditType)} – ` : ''}מענה לממצאים</div>
       <div class="xp-h2"><span dir="ltr">${esc(h.projectNumber)}</span> ${esc(h.projectName)}</div>
-      <div class="xp-h3">מספר דיווח- ${esc(h.reportNumber)}</div>
+      ${h.reportNumber ? `<div class="xp-h3">מספר דיווח- ${esc(h.reportNumber)}</div>` : ''}
     </div>`;
 }
 

@@ -8,9 +8,10 @@ export interface Line { id: number; page: number; y: number; text: string }
 
 const COLUMN_GAP = 12;
 
-/** Contact details are never needed to recognise findings, so they stay on the device. */
+/** Contact details and ID numbers are never needed to recognise findings, so they stay on the device. */
 export const maskContacts = (s: string) =>
   s
+    .replace(/(ת["״.]?ז["״.]?\s*:?\s*)\d{7,9}(?!\d)/g, '$1[ת.ז]')
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[מייל]')
     .replace(/(?<!\d)0\d{1,2}[-\s]?\d{3}[-\s]?\d{4}(?!\d)/g, '[טלפון]');
 
@@ -27,7 +28,7 @@ export function buildLines(pages: PageLayout[]): Line[] {
         if (prev) text += prev.x - (it.x + it.w) > COLUMN_GAP ? ' | ' : ' ';
         text += it.str.trim();
       });
-      text = maskContacts(text.replace(/\s+/g, ' ').trim());
+      text = maskContacts(tidyHebrew(text));
       if (text) out.push({ id: out.length + 1, page: p.page, y: l[0].y, text });
     }
   }
@@ -74,8 +75,8 @@ export function buildPrompt(lines: Line[]): string {
 
 כללים:
 - description: נוסח הליקוי כפי שהוא בדוח, בלי לקצר ובלי להוסיף. אם סדר המילים השתבש בחילוץ, סדר אותן לעברית תקינה.
-- num: מספר הממצא בדוח. אם אין מספור, מספר ברצף מ-1.
-- dueDate ו-auditDate בפורמט dd.mm.yyyy. ערך שלא מופיע בדוח: מחרוזת ריקה. אל תמציא ערכים.
+- num: מספר הממצא בדוח. אם אין מספור, או שהמספור אינו מספר שלם (למשל 3.8), מספר ברצף מ-1, ובמקרה כזה פתח את description ב"סעיף 3.8: ".
+- dueDate ו-auditDate בפורמט dd.mm.yyyy. אם במקום תאריך יעד כתוב שהטיפול מיידי, החזר ב-dueDate "מיידי". ערך שלא מופיע בדוח: מחרוזת ריקה. אל תמציא ערכים.
 - repeatCount: מספר החזרות אם הליקוי מסומן כחוזר, אחרת 0.
 - startLine ו-endLine: השורה הראשונה והאחרונה של הליקוי, כולל כיתוב תמונות ששייך אליו.
 - אם אותו ליקוי מופיע גם בטבלה מרכזת וגם בגוף הדוח, החזר אותו פעם אחת, עם מספרי השורות שבגוף הדוח (שם נמצאות התמונות).

@@ -5,6 +5,10 @@ export interface PageItems { page: number; width: number; height: number; items:
 export interface PageLayout extends PageItems {
   /** Photos on the page; logos, page furniture and full-page backgrounds are excluded. */
   images: Rect[];
+  /** Painted lines, frames and coloured areas. */
+  shapes: Rect[];
+  /** Heights of wide horizontal borders (table rows, frames), top to bottom: the natural places to cut. */
+  borders: number[];
   /** Repeating page header ends here / repeating page footer starts here. */
   headerBottom: number;
   footerTop: number;

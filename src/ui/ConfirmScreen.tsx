@@ -14,18 +14,25 @@ export function ConfirmScreen({ report, onChange }: Props) {
   const setFinding = (id: string, patch: Partial<Finding>) =>
     update({ ...report, findings: report.findings.map((f) => (f.id === id ? { ...f, ...patch } : f)) });
   const remove = (id: string) => update({ ...report, findings: report.findings.filter((f) => f.id !== id) });
+  const nums = new Set(report.findings.map((f) => f.num));
+  const maxNum = Math.max(0, ...nums);
+  // The known template numbers its findings 1, 2, 3..., so a gap means one was not read.
+  const missing = report.findings.some((f) => f.taskType)
+    ? Array.from({ length: maxNum }, (_, i) => i + 1).filter((n) => !nums.has(n))
+    : [];
   const add = () => {
-    const num = Math.max(0, ...report.findings.map((f) => f.num)) + 1;
+    const num = missing[0] ?? maxNum + 1;
     update({
       ...report,
       findings: [
         ...report.findings,
         { id: uid(), num, taskType: 'משימה מתקנת', owner: '', description: '', dueDate: '', isRepeat: false, repeatCount: 0 },
-      ],
+      ].sort((a, b) => a.num - b.num),
     });
   };
 
   const h = report.header;
+  const warnings = report.warnings ?? [];
   return (
     <div className="screen">
       <header className="topbar">
@@ -36,6 +43,13 @@ export function ConfirmScreen({ report, onChange }: Props) {
         {report.findings.length ? (
           <>
             <p className="hint">זוהו {report.findings.length} ממצאים. בדוק ותקן אם צריך, ואז אשר.</p>
+            {missing.length > 0 && (
+              <p className="error" role="alert">
+                ברשימה חסר ממצא מספר {missing.join(', ')}. אם הוא מופיע בדוח, הוסף אותו בתחתית המסך.
+              </p>
+            )}
+            {warnings.map((w) => <p key={w} className="error" role="alert">{w}</p>)}
+            {warnings.length > 0 && <p className="hint">בדוק מול הדוח. אפשר להוסיף ממצא ידנית בתחתית המסך, או לקרוא את הדוח עם AI.</p>}
             <details className="card">
               <summary>הזיהוי לא נכון? קרא את הדוח עם AI</summary>
               <AiPanel report={report} onResult={update} />
@@ -43,7 +57,8 @@ export function ConfirmScreen({ report, onChange }: Props) {
           </>
         ) : (
           <section className="card">
-            <h2 className="ai-title">הדוח בתבנית לא מוכרת</h2>
+            <h2 className="ai-title">{h.auditType ? 'לא נמצאו בדוח ממצאים לטיפול' : 'הדוח בתבנית לא מוכרת'}</h2>
+            {warnings.map((w) => <p key={w} className="error" role="alert">{w}</p>)}
             <AiPanel report={report} onResult={update} />
           </section>
         )}

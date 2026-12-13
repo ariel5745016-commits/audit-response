@@ -3,6 +3,7 @@ import { PDFDocument, rgb, type PDFEmbeddedPage, type PDFImage, type PDFPage } f
 import { STATUS_LABEL, type Finding, type FindingResponse, type Report, type Status } from '../model';
 import { resizeImage } from '../image';
 import { readLayout } from '../pdf/loadPdf';
+import { snapRegion } from '../pdf/layout';
 import type { PageLayout, Rect } from '../pdf/types';
 import { el, esc, fmtIso, renderPages, waitImages } from './exportPdf';
 import { boxBelow, boxInArea, contentEnd, cutPage, freeAreas, PAD, type Box } from './plan';
@@ -76,7 +77,8 @@ export async function exportOnOriginal(r: Report, source: Blob): Promise<Blob> {
 
   const placed: Finding[] = [];
   const loose: Finding[] = [];
-  for (const f of r.findings) {
+  const findings = r.findings.map((f) => ({ ...f, region: f.region && snapRegion(pages, f.region) }));
+  for (const f of findings) {
     if (!isAnswered(r.responses[f.id])) continue;
     const end = f.region && contentEnd(pages, f.region);
     (end && pages[end.page - 1].editable ? placed : loose).push(f);
@@ -112,7 +114,7 @@ export async function exportOnOriginal(r: Report, source: Blob): Promise<Blob> {
     below.push({ ...at, box: boxBelow(w, head.h, answer.ratios, p.footerTop - p.headerBottom - 2 * TOP_GAP), head, answer });
   }
 
-  const starts = (n: number) => r.findings.flatMap((f) => (f.region?.start.page === n ? [f.region.start.y] : []));
+  const starts = (n: number) => findings.flatMap((f) => (f.region?.start.page === n ? [f.region.start.y] : []));
   // Back to front, so page indexes of the pages still to process stay valid.
   for (const p of [...pages].reverse()) {
     const own = overlays.filter((o) => o.page === p.page);
@@ -146,7 +148,7 @@ export async function exportOnOriginal(r: Report, source: Blob): Promise<Blob> {
     const hasHead = p.headerBottom > 0;
     const hasFoot = p.footerTop < p.height;
     if (hasHead) bands.push([0, p.headerBottom]);
-    if (hasFoot) bands.push([p.footerTop, p.height]);
+    if (hasFoot) bands.push([p.footerTop + 1, p.height]); // one point of air, so cut text does not show twice
     const slices = await d.embedPages(
       bands.map(() => page),
       bands.map(([a, b]) => ({ left: o.x, right: o.x + p.width, bottom: o.top - b, top: o.top - a })),
@@ -165,7 +167,7 @@ export async function exportOnOriginal(r: Report, source: Blob): Promise<Blob> {
     const fresh = () => {
       cur = d.insertPage(index + ++count, [p.width, p.height]);
       if (headSlice) put(headSlice, 0);
-      if (foot) put(foot, p.footerTop);
+      if (foot) put(foot, p.footerTop + 1);
       y = bodyTop + TOP_GAP;
     };
     fresh();
