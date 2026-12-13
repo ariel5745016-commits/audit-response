@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { QUICK_PHRASES, STATUS_LABEL, uid, type Finding, type FindingResponse, type Photo, type Status } from '../model';
 import { resizeImage } from '../image';
+import { Originals } from './Originals';
 import { useBlobUrl } from './useBlobUrl';
 
 interface Props {
@@ -66,6 +67,8 @@ export function FindingSheet({ finding: f, resp, onChange, onClose }: Props) {
           <button className="icon-btn close" aria-label="סגור" onClick={onClose}>✕</button>
         </div>
         <p className="sheet-desc">{f.description}</p>
+
+        <Originals photos={f.originals ?? []} />
 
         {resp.status && <div className={`stamp ${resp.status}`}>{STATUS_LABEL[resp.status]}</div>}
 

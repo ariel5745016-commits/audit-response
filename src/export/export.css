@@ -59,7 +59,7 @@
 .xp-row .xp-table td { border-top: none; }
 .xp-table th { background: #1f4e79; color: #fff; font-weight: 500; text-align: center; vertical-align: middle; }
 .xp-table .c { text-align: center; }
-.xp-table .note { font-size: 11px; }
+.xp-table .xp-note { font-size: 11px; }
 .xp-table .st { font-weight: 700; }
 .st.done { color: #1b6b35; background: #e3f4e8; }
 .st.partial { color: #9a5a00; background: #fff1de; }
@@ -91,3 +91,11 @@
 .xp-kv th { background: #eef3f8; font-weight: 500; width: 100px; white-space: nowrap; }
 .xp-photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .xp-photos img { max-width: calc(50% - 4px); max-height: 300px; object-fit: contain; border: 1px solid #ccc; }
+
+/* Answer written onto the original report */
+.xa-head { font-family: 'Heebo', sans-serif; color: #17202a; padding-bottom: 2px; }
+.xa-line { display: flex; align-items: center; gap: 10px; min-height: 26px; }
+.xa-title { font-weight: 700; font-size: 15px; white-space: nowrap; }
+.xa-status { font-weight: 700; font-size: 14px; border: 2px solid; border-radius: 6px; padding: 0 10px; line-height: 22px; white-space: nowrap; }
+.xa-date { font-size: 13px; color: #5d6b7a; margin-inline-start: auto; }
+.xa-note { font-size: 14px; line-height: 1.4; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }

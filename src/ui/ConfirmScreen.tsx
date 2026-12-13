@@ -1,3 +1,5 @@
+import { AiPanel } from './AiPanel';
+import { Originals } from './Originals';
 import { uid, type Finding, type Report, type ReportHeader } from '../model';
 import { saveReport } from '../store';
 
@@ -31,7 +33,20 @@ export function ConfirmScreen({ report, onChange }: Props) {
         <h1>בדיקת הממצאים שחולצו</h1>
       </header>
       <main className="content confirm">
-        <p className="hint">זוהו {report.findings.length} ממצאים. בדוק ותקן אם צריך, ואז אשר.</p>
+        {report.findings.length ? (
+          <>
+            <p className="hint">זוהו {report.findings.length} ממצאים. בדוק ותקן אם צריך, ואז אשר.</p>
+            <details className="card">
+              <summary>הזיהוי לא נכון? קרא את הדוח עם AI</summary>
+              <AiPanel report={report} onResult={update} />
+            </details>
+          </>
+        ) : (
+          <section className="card">
+            <h2 className="ai-title">הדוח בתבנית לא מוכרת</h2>
+            <AiPanel report={report} onResult={update} />
+          </section>
+        )}
         <section className="card form">
           <label>סוג מבדק<input value={h.auditType} onChange={(e) => setHeader('auditType', e.target.value)} /></label>
           <label>שם הפרויקט<input value={h.projectName} onChange={(e) => setHeader('projectName', e.target.value)} /></label>
@@ -49,6 +64,7 @@ export function ConfirmScreen({ report, onChange }: Props) {
               <button className="link-danger" onClick={() => remove(f.id)}>הסר</button>
             </div>
             <textarea rows={3} value={f.description} onChange={(e) => setFinding(f.id, { description: e.target.value })} />
+            <Originals photos={f.originals ?? []} />
             <div className="row2">
               <label>תאריך יעד<input value={f.dueDate} onChange={(e) => setFinding(f.id, { dueDate: e.target.value })} /></label>
               <label>מס' חזרות

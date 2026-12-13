@@ -1,6 +1,6 @@
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
-import { STATUS_LABEL, formatDate, summarize, type Report } from '../model';
+import { STATUS_LABEL, formatDate, summarize, type Finding, type Report } from '../model';
 import { blobToDataUrl } from '../image';
 import './export.css';
 
@@ -9,12 +9,12 @@ const PAGE_W = 794;
 const PAGE_H = 1123;
 const PAD = 40;
 
-const esc = (s: string) =>
+export const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-const fmtIso = (iso?: string) => (iso ? formatDate(new Date(iso)) : '');
+export const fmtIso = (iso?: string) => (iso ? formatDate(new Date(iso)) : '');
 
-function el(html: string): HTMLElement {
+export function el(html: string): HTMLElement {
   const t = document.createElement('template');
   t.innerHTML = html.trim();
   return t.content.firstElementChild as HTMLElement;
@@ -30,8 +30,16 @@ function pageHeader(r: Report) {
     </div>`;
 }
 
+interface ExportOptions {
+  /** Findings that get a detail card. */
+  details: Finding[];
+  detailsTitle: string;
+  /** Off when the pages are merged into a longer document with its own order. */
+  pageNumbers: boolean;
+}
+
 /** Build the flowing list of blocks; the paginator packs them into A4 pages. */
-async function buildBlocks(r: Report): Promise<{ blocks: HTMLElement[]; tableHead: string }> {
+async function buildBlocks(r: Report, opts: ExportOptions): Promise<{ blocks: HTMLElement[]; tableHead: string }> {
   const s = summarize(r);
   const today = formatDate(new Date());
   const blocks: HTMLElement[] = [];
@@ -87,7 +95,7 @@ async function buildBlocks(r: Report): Promise<{ blocks: HTMLElement[]; tableHea
           <td class="c">${esc(f.dueDate)}</td>
           <td class="c">${f.isRepeat ? `כן (${f.repeatCount})` : 'לא'}</td>
           <td class="c st ${st ?? 'none'}">${st ? STATUS_LABEL[st] : 'ללא מענה'}</td>
-          <td class="note">${esc(resp?.note ?? '')}</td>
+          <td class="xp-note">${esc(resp?.note ?? '')}</td>
         </tr></table>
       </div>`),
     );
@@ -95,13 +103,13 @@ async function buildBlocks(r: Report): Promise<{ blocks: HTMLElement[]; tableHea
 
   // Detail blocks: one per finding, with photos.
   let first = true;
-  for (const f of r.findings) {
+  for (const f of opts.details) {
     const resp = r.responses[f.id];
     const st = resp?.status;
     const photos = await Promise.all((resp?.photos ?? []).map((p) => blobToDataUrl(p.blob)));
     const detail = el(`
       <div class="xp-block xp-detail" ${first ? 'data-newpage="1"' : ''}>
-        ${first ? '<div class="xp-section">פירוט מענה לפי ממצא</div>' : ''}
+        ${first ? `<div class="xp-section">${esc(opts.detailsTitle)}</div>` : ''}
         <div class="xp-card ${st ?? 'none'}">
           <div class="xp-card-head">
             <span class="xp-num">ממצא ${f.num}</span>
@@ -130,7 +138,7 @@ function newPage(r: Report, root: HTMLElement) {
   return page;
 }
 
-async function waitImages(root: HTMLElement) {
+export async function waitImages(root: HTMLElement) {
   await Promise.all(
     Array.from(root.querySelectorAll('img')).map((img) =>
       img.complete ? Promise.resolve() : new Promise((res) => ((img.onload = res), (img.onerror = res))),
@@ -140,7 +148,7 @@ async function waitImages(root: HTMLElement) {
 }
 
 /** Pack blocks into A4 pages, repeating the table header for table rows. */
-function paginate(r: Report, root: HTMLElement, blocks: HTMLElement[], tableHead: string): HTMLElement[] {
+function paginate(r: Report, root: HTMLElement, blocks: HTMLElement[], tableHead: string, pageNumbers: boolean): HTMLElement[] {
   const pages: HTMLElement[] = [];
   let page = newPage(r, root);
   pages.push(page);
@@ -171,17 +179,24 @@ function paginate(r: Report, root: HTMLElement, blocks: HTMLElement[], tableHead
     }
     if (!isRow) tableHeadShown = false;
   }
-  pages.forEach((p, i) => {
+  if (pageNumbers) pages.forEach((p, i) => {
     (p.querySelector('.xp-footer') as HTMLElement).textContent = `עמוד ${i + 1} מתוך ${pages.length}`;
   });
   return pages;
 }
 
-export async function exportPdf(r: Report): Promise<Blob> {
+/** The response as a document of its own, for reports without a usable original PDF. */
+export async function exportStandalone(r: Report): Promise<Blob> {
+  const { pdf } = await renderPages(r, { details: r.findings, detailsTitle: 'פירוט מענה לפי ממצא', pageNumbers: true });
+  return pdf.output('blob');
+}
+
+/** Summary pages, followed by detail cards for the given findings. */
+export async function renderPages(r: Report, opts: ExportOptions): Promise<{ pdf: jsPDF; summaryPages: number }> {
   const root = el(`<div class="xp-root"></div>`);
   document.body.appendChild(root);
   try {
-    const { blocks, tableHead } = await buildBlocks(r);
+    const { blocks, tableHead } = await buildBlocks(r, opts);
     // Mount blocks once so images decode before measuring.
     const staging = el(`<div class="xp-page" style="width:${PAGE_W}px;padding:${PAD}px"></div>`);
     blocks.forEach((b) => staging.appendChild(b));
@@ -189,7 +204,7 @@ export async function exportPdf(r: Report): Promise<Blob> {
     await waitImages(staging);
     root.removeChild(staging);
 
-    const pages = paginate(r, root, blocks, tableHead);
+    const pages = paginate(r, root, blocks, tableHead, opts.pageNumbers);
     const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
     for (let i = 0; i < pages.length; i++) {
       const canvas = await html2canvas(pages[i], { scale: 2, backgroundColor: '#ffffff', logging: false });
@@ -197,7 +212,8 @@ export async function exportPdf(r: Report): Promise<Blob> {
       pdf.addImage(canvas.toDataURL('image/jpeg', 0.85), 'JPEG', 0, 0, 210, 297);
     }
     pdf.setProperties({ title: `מענה לדוח ${r.header.reportNumber}` });
-    return pdf.output('blob');
+    const firstDetail = pages.findIndex((p) => p.querySelector('.xp-detail'));
+    return { pdf, summaryPages: firstDetail < 0 ? pages.length : firstDetail };
   } finally {
     root.remove();
   }

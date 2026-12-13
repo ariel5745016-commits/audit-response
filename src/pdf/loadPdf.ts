@@ -1,16 +1,95 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { ReportHeader } from '../model';
 import { extractItems } from './extractItems';
-import { parseReport, type ParsedReport } from './parseReport';
+import { buildLayout, regionImages } from './layout';
+import { locateTemplateFindings } from './detailRows';
+import { parseReport, type ParsedFinding } from './parseReport';
+import type { PageLayout, Region } from './types';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-export async function parsePdfFile(file: File): Promise<ParsedReport> {
-  const data = new Uint8Array(await file.arrayBuffer());
-  const doc = await pdfjs.getDocument({ data }).promise;
+export interface LoadedFinding extends ParsedFinding { region?: Region; originals?: Blob[] }
+export interface LoadedReport { header: ReportHeader; findings: LoadedFinding[] }
+
+async function withDoc<T>(file: Blob, fn: (doc: pdfjs.PDFDocumentProxy) => Promise<T>): Promise<T> {
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   try {
-    return parseReport(await extractItems(doc));
+    return await fn(doc);
   } finally {
     doc.destroy();
   }
+}
+
+const layoutOf = async (doc: pdfjs.PDFDocumentProxy) =>
+  buildLayout(await extractItems(doc, pdfjs.OPS as unknown as Record<string, number>));
+
+export const readLayout = (file: Blob): Promise<PageLayout[]> => withDoc(file, layoutOf);
+
+/** Read a report in the known template. Unknown templates come back with no findings. */
+export function parsePdfFile(file: Blob): Promise<LoadedReport> {
+  return withDoc(file, async (doc) => {
+    const pages = await layoutOf(doc);
+    const { header, findings } = parseReport(pages);
+    // Header fields are read by position too, so they are only guesses in an unknown template.
+    if (!findings.length) return { header: { auditType: '', projectNumber: '', projectName: '', reportNumber: '', auditDate: '' }, findings: [] };
+    const regions = locateTemplateFindings(pages, findings);
+    return { header, findings: await addOriginals(doc, pages, findings.map((f, i) => ({ ...f, region: regions[i] }))) };
+  });
+}
+
+/** Attach the auditor's photos to findings whose place in the document is known. */
+export const attachOriginals = (file: Blob, pages: PageLayout[], findings: LoadedFinding[]) =>
+  withDoc(file, (doc) => addOriginals(doc, pages, findings));
+
+const SCALE = 2.5;
+
+async function addOriginals(doc: pdfjs.PDFDocumentProxy, pages: PageLayout[], findings: LoadedFinding[]) {
+  const wanted = findings.map((f) => (f.region ? regionImages(pages, f.region) : []));
+  const out: Blob[][] = wanted.map(() => []);
+  for (const n of new Set(wanted.flat().map((r) => r.page))) {
+    const page = await doc.getPage(n);
+    const viewport = page.getViewport({ scale: SCALE });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    await page.render({ canvasContext: canvas.getContext('2d')!, viewport }).promise;
+    for (const [i, rects] of wanted.entries())
+      for (const r of rects) if (r.page === n) out[i].push(await crop(canvas, r.x * SCALE, r.y * SCALE, r.w * SCALE, r.h * SCALE));
+    page.cleanup();
+    canvas.width = canvas.height = 0; // release memory early on phones
+  }
+  return findings.map((f, i) => ({ ...f, originals: out[i] }));
+}
+
+/** Cut a photo out of the page and drop the white bars the template pads it with. */
+async function crop(src: HTMLCanvasElement, fx: number, fy: number, fw: number, fh: number): Promise<Blob> {
+  let x = Math.max(0, Math.round(fx));
+  let y = Math.max(0, Math.round(fy));
+  let w = Math.min(src.width - x, Math.round(fw));
+  let h = Math.min(src.height - y, Math.round(fh));
+  const { data } = src.getContext('2d')!.getImageData(x, y, w, h);
+  const white = (i: number) => data[i] > 245 && data[i + 1] > 245 && data[i + 2] > 245;
+  const rowBlank = (r: number) => {
+    for (let c = 0; c < w; c += 3) if (!white((r * w + c) * 4)) return false;
+    return true;
+  };
+  const colBlank = (c: number) => {
+    for (let r = 0; r < h; r += 3) if (!white((r * w + c) * 4)) return false;
+    return true;
+  };
+  let [t, b, l, r] = [0, h - 1, 0, w - 1];
+  while (t < b && rowBlank(t)) t++;
+  while (b > t && rowBlank(b)) b--;
+  while (l < r && colBlank(l)) l++;
+  while (r > l && colBlank(r)) r--;
+  if (b - t > 20 && r - l > 20) [x, y, w, h] = [x + l, y + t, r - l + 1, b - t + 1];
+
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  out.getContext('2d')!.drawImage(src, x, y, w, h, 0, 0, w, h);
+  return new Promise((res, rej) =>
+    out.toBlob((blob) => (blob ? res(blob) : rej(new Error('toBlob failed'))), 'image/jpeg', 0.85),
+  );
 }

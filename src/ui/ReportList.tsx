@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { summarize, uid, type Report } from '../model';
-import { deleteReport, listReports, saveReport } from '../store';
+import { deleteReport, listReports, saveReport, saveSource } from '../store';
 import { ProgressBar } from './ProgressBar';
 
 export function ReportList() {
@@ -30,13 +30,12 @@ export function ReportList() {
         findings: parsed.findings.map((f) => ({ ...f, id: uid() })),
         responses: {},
       };
+      await saveSource(r.id, file);
       await saveReport(r);
-      if (!parsed.findings.length)
-        setError('לא זוהו ממצאים בקובץ. אפשר להוסיף אותם ידנית במסך הבא.');
       location.hash = `#/r/${r.id}`;
     } catch (e) {
       console.error(e);
-      setError('לא הצלחתי לקרוא את הקובץ. ודא שזה PDF של דוח מבדק.');
+      setError('לא הצלחתי לקרוא את הקובץ. ודא שזה קובץ PDF תקין ולא נעול בסיסמה.');
     } finally {
       setBusy(false);
       if (input.current) input.current.value = '';

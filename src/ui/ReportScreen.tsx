@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { STATUS_LABEL, emptyResponse, summarize, type Finding, type FindingResponse, type Report } from '../model';
-import { saveReport } from '../store';
+import { getSource, saveReport } from '../store';
 import { ProgressBar } from './ProgressBar';
 import { FindingSheet } from './FindingSheet';
 import { useBlobUrl } from './useBlobUrl';
@@ -22,7 +22,7 @@ export function ReportScreen({ report, onChange }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [pdf, setPdf] = useState<{ blob: Blob; name: string } | null>(null);
+  const [pdf, setPdf] = useState<{ blob: Blob; name: string; standalone: boolean } | null>(null);
   const saveTimer = useRef<number>(undefined);
   const pending = useRef<Report | null>(null);
 
@@ -69,10 +69,21 @@ export function ReportScreen({ report, onChange }: Props) {
   async function onExport() {
     setExporting(true);
     try {
-      const { exportPdf } = await import('../export/exportPdf');
-      const blob = await exportPdf(report);
+      const source = await getSource(report.id);
+      let blob: Blob | undefined;
+      if (source) {
+        try {
+          const { exportOnOriginal } = await import('../export/onOriginal');
+          blob = await exportOnOriginal(report, source);
+        } catch (e) {
+          // Some PDFs cannot be edited (damaged or restricted); the answer must still go out.
+          console.error(e);
+        }
+      }
+      const standalone = !blob;
+      blob ??= await (await import('../export/exportPdf')).exportStandalone(report);
       const name = `מענה ${report.header.reportNumber} ${report.header.projectNumber}`.replace(/\s+/g, ' ').trim() + '.pdf';
-      setPdf({ blob, name });
+      setPdf({ blob, name, standalone });
     } catch (e) {
       console.error(e);
       alert('הפקת הדוח נכשלה. נסה שוב.');
@@ -132,6 +143,9 @@ export function ReportScreen({ report, onChange }: Props) {
             <div className="sheet-handle" />
             <h2 className="sheet-title">דוח המענה מוכן</h2>
             <p className="hint">{pdf.name}</p>
+            {pdf.standalone && (
+              <p className="notice">אי אפשר היה לכתוב על גבי הדוח המקורי, ולכן המענה הופק כמסמך נפרד. העלאה מחדש של הדוח עשויה לפתור זאת.</p>
+            )}
             {canShareFile(pdf.blob, pdf.name) && (
               <button className="btn-primary big" onClick={() => sharePdf(pdf.blob, pdf.name).catch(() => {})}>
                 📤 שתף (וואטסאפ / מייל)

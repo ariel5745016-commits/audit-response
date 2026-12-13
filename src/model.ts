@@ -1,3 +1,5 @@
+import type { Region } from './pdf/types';
+
 export type Status = 'done' | 'partial' | 'notdone';
 
 export interface Finding {
@@ -9,6 +11,10 @@ export interface Finding {
   dueDate: string;
   isRepeat: boolean;
   repeatCount: number;
+  /** Where the finding sits in the original PDF; missing when it could not be located. */
+  region?: Region;
+  /** The auditor's own photos, cropped from the original pages. */
+  originals?: Blob[];
 }
 
 export interface Photo {
