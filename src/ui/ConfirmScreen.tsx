@@ -1,6 +1,6 @@
 import { AiPanel } from './AiPanel';
 import { Originals } from './Originals';
-import { uid, type Finding, type Report, type ReportHeader } from '../model';
+import { isAnswered, uid, type Finding, type Report, type ReportHeader } from '../model';
 import { saveReport } from '../store';
 
 interface Props { report: Report; onChange: (r: Report) => void }
@@ -13,7 +13,12 @@ export function ConfirmScreen({ report, onChange }: Props) {
   const setHeader = (k: keyof ReportHeader, v: string) => update({ ...report, header: { ...report.header, [k]: v } });
   const setFinding = (id: string, patch: Partial<Finding>) =>
     update({ ...report, findings: report.findings.map((f) => (f.id === id ? { ...f, ...patch } : f)) });
-  const remove = (id: string) => update({ ...report, findings: report.findings.filter((f) => f.id !== id) });
+  const answered = report.findings.some((f) => isAnswered(report.responses[f.id]));
+  const remove = (f: Finding) => {
+    const answer = isAnswered(report.responses[f.id]) ? ' המענה שנכתב לו לא ייכלל בדוח.' : '';
+    if (!confirm(`להסיר את ממצא ${f.num} מהרשימה?${answer}`)) return;
+    update({ ...report, findings: report.findings.filter((x) => x.id !== f.id) });
+  };
   const nums = new Set(report.findings.map((f) => f.num));
   const maxNum = Math.max(0, ...nums);
   // The known template numbers its findings 1, 2, 3..., so a gap means one was not read.
@@ -49,11 +54,14 @@ export function ConfirmScreen({ report, onChange }: Props) {
               </p>
             )}
             {warnings.map((w) => <p key={w} className="error" role="alert">{w}</p>)}
-            {warnings.length > 0 && <p className="hint">בדוק מול הדוח. אפשר להוסיף ממצא ידנית בתחתית המסך, או לקרוא את הדוח עם AI.</p>}
-            <details className="card">
-              <summary>הזיהוי לא נכון? קרא את הדוח עם AI</summary>
-              <AiPanel report={report} onResult={update} />
-            </details>
+            {warnings.length > 0 && <p className="hint">בדוק מול הדוח. אפשר להוסיף ממצא ידנית בתחתית המסך{answered ? '' : ', או לקרוא את הדוח עם AI'}.</p>}
+            {/* Reading again replaces the list, and with it the answers already given. */}
+            {!answered && (
+              <details className="card">
+                <summary>הזיהוי לא נכון? קרא את הדוח עם AI</summary>
+                <AiPanel report={report} onResult={update} />
+              </details>
+            )}
           </>
         ) : report.scanned ? (
           <section className="card">
@@ -83,7 +91,7 @@ export function ConfirmScreen({ report, onChange }: Props) {
           <section key={f.id} className="card form finding-edit">
             <div className="finding-edit-head">
               <span className="num-badge">{f.num}</span>
-              <button className="link-danger" onClick={() => remove(f.id)}>הסר</button>
+              <button className="link-danger" onClick={() => remove(f)}>הסר</button>
             </div>
             <textarea rows={3} value={f.description} onChange={(e) => setFinding(f.id, { description: e.target.value })} />
             <Originals photos={f.originals ?? []} />
@@ -103,7 +111,7 @@ export function ConfirmScreen({ report, onChange }: Props) {
       </main>
       <footer className="bottombar">
         <button className="btn-primary big" disabled={!report.findings.length} onClick={() => update({ ...report, confirmed: true })}>
-          ✓ אישור והתחלת מענה
+          {answered ? '✓ אישור וחזרה למענה' : '✓ אישור והתחלת מענה'}
         </button>
       </footer>
     </div>

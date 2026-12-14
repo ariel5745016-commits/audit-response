@@ -1,5 +1,6 @@
-import * as pdfjs from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+// The legacy build also runs on phones that are a few years old (before iOS 17.4 or Chrome 119).
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { ReportHeader } from '../model';
 import { extractItems, type Progress } from './extractItems';
 import { buildLayout, regionImages } from './layout';

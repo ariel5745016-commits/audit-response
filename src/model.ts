@@ -64,6 +64,9 @@ export const QUICK_PHRASES = [
   'לא רלוונטי לשלב העבודה',
 ];
 
+/** A longer note would not fit on one page of the exported report. */
+export const MAX_NOTE = 1500;
+
 export function emptyResponse(): FindingResponse {
   return { note: '', photos: [] };
 }
@@ -76,6 +79,16 @@ export function summarize(r: Report) {
     else s.none++;
   }
   return s;
+}
+
+export const isAnswered = (r?: FindingResponse): r is FindingResponse =>
+  !!r && !!(r.status || r.note.trim() || r.photos.length);
+
+/** Name of the exported PDF, without characters that a device refuses in a file name. */
+export function exportName(r: Report) {
+  const { reportNumber, projectNumber, projectName } = r.header;
+  const about = `${reportNumber} ${projectNumber}`.trim() || projectName || r.fileName.replace(/\.pdf$/i, '');
+  return `מענה ${about}`.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 100) + '.pdf';
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);

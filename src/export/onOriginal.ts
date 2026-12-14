@@ -1,5 +1,5 @@
 import { PDFDocument, rgb, type PDFEmbeddedPage, type PDFImage, type PDFPage } from '@cantoo/pdf-lib';
-import { STATUS_LABEL, type Finding, type FindingResponse, type Report, type Status } from '../model';
+import { STATUS_LABEL, isAnswered, type Finding, type FindingResponse, type Report, type Status } from '../model';
 import { resizeImage } from '../image';
 import { readLayout } from '../pdf/loadPdf';
 import { snapRegion } from '../pdf/layout';
@@ -17,9 +17,6 @@ const COLORS: Record<Status | 'none', [string, ReturnType<typeof rgb>, ReturnTyp
   notdone: ['#d23b3b', rgb(0.82, 0.23, 0.23), rgb(1, 0.965, 0.965)],
   none: ['#5d6b7a', rgb(0.54, 0.59, 0.64), rgb(0.97, 0.975, 0.98)],
 };
-
-export const isAnswered = (r?: FindingResponse): r is FindingResponse =>
-  !!r && !!(r.status || r.note.trim() || r.photos.length);
 
 interface Head { image: PDFImage; w: number; h: number }
 interface Answer { finding: Finding; resp: FindingResponse; photos: PDFImage[]; ratios: number[] }

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { STATUS_LABEL, emptyResponse, summarize, type Finding, type FindingResponse, type Report } from '../model';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { STATUS_LABEL, emptyResponse, exportName, summarize, type Finding, type FindingResponse, type Report } from '../model';
 import { getSource, saveReport } from '../store';
 import { ProgressBar } from './ProgressBar';
 import { FindingSheet } from './FindingSheet';
@@ -45,6 +45,9 @@ export function ReportScreen({ report, onChange }: Props) {
 
   // Photos take a while to process, and meanwhile other answers may change: always build on the latest version.
   const latest = useRef(report);
+  useLayoutEffect(() => {
+    latest.current = report;
+  }, [report]);
   const setResponse = (id: string, change: (r: FindingResponse) => FindingResponse, immediate = false) => {
     const { responses } = latest.current;
     const next = { ...latest.current, responses: { ...responses, [id]: change(responses[id] ?? emptyResponse()) } };
@@ -54,6 +57,38 @@ export function ReportScreen({ report, onChange }: Props) {
     clearTimeout(saveTimer.current);
     if (immediate) flushSave();
     else saveTimer.current = window.setTimeout(flushSave, 400);
+  };
+
+  // An open window is a step in the browser history, so the phone's back gesture closes it and stays in the report.
+  const closing = useRef(false);
+  const mounted = useRef(true);
+  const pushWindow = () => history.pushState({ window: true }, '');
+  const closeWindow = () => {
+    if (closing.current) return; // a double tap must not go back twice
+    closing.current = true;
+    history.back();
+  };
+  useEffect(() => {
+    const onBack = () => {
+      closing.current = false;
+      if (pdf) setPdf(null);
+      else setOpenId(null);
+    };
+    addEventListener('popstate', onBack);
+    return () => removeEventListener('popstate', onBack);
+  }, [pdf]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const editFindings = () => {
+    flushSave();
+    const next = { ...latest.current, confirmed: false };
+    onChange(next);
+    saveReport(next).catch(() => {}); // App shows the failure
   };
 
   const shown = useMemo(
@@ -87,8 +122,9 @@ export function ReportScreen({ report, onChange }: Props) {
       }
       const standalone = !blob;
       blob ??= await (await import('../export/exportPdf')).exportStandalone(report);
-      const name = `מענה ${report.header.reportNumber} ${report.header.projectNumber}`.replace(/\s+/g, ' ').trim() + '.pdf';
-      setPdf({ blob, name, standalone });
+      if (!mounted.current) return;
+      pushWindow();
+      setPdf({ blob, name: exportName(report), standalone });
     } catch (e) {
       console.error(e);
       alert('הפקת הדוח נכשלה. נסה שוב.');
@@ -109,6 +145,7 @@ export function ReportScreen({ report, onChange }: Props) {
               {report.header.auditType} · דיווח {report.header.reportNumber} · {report.header.auditDate}
             </div>
           </div>
+          <button className="edit-findings" disabled={exporting} onClick={editFindings}>עריכת ממצאים</button>
         </div>
         <ProgressBar report={report} showLegend />
         <nav className="filters">
@@ -124,7 +161,10 @@ export function ReportScreen({ report, onChange }: Props) {
       <main className="content cards">
         {shown.length === 0 && <p className="empty">אין ממצאים בסינון הזה.</p>}
         {shown.map((f) => (
-          <FindingCard key={f.id} f={f} resp={report.responses[f.id]} onOpen={() => setOpenId(f.id)} />
+          <FindingCard key={f.id} f={f} resp={report.responses[f.id]} onOpen={() => {
+            pushWindow();
+            setOpenId(f.id);
+          }} />
         ))}
       </main>
 
@@ -140,12 +180,12 @@ export function ReportScreen({ report, onChange }: Props) {
           finding={open}
           resp={report.responses[open.id] ?? emptyResponse()}
           onChange={(change, immediate) => setResponse(open.id, change, immediate)}
-          onClose={() => setOpenId(null)}
+          onClose={closeWindow}
         />
       )}
 
       {pdf && (
-        <div className="sheet-backdrop" onClick={() => setPdf(null)}>
+        <div className="sheet-backdrop" onClick={closeWindow}>
           <div className="sheet small" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
             <h2 className="sheet-title">דוח המענה מוכן</h2>
@@ -153,13 +193,14 @@ export function ReportScreen({ report, onChange }: Props) {
             {pdf.standalone && (
               <p className="notice">אי אפשר היה לכתוב על גבי הדוח המקורי, ולכן המענה הופק כמסמך נפרד. העלאה מחדש של הדוח עשויה לפתור זאת.</p>
             )}
+            {s.none > 0 && <p className="notice">{s.none === 1 ? 'לממצא אחד' : `ל-${s.none} ממצאים`} עדיין לא נבחר סטטוס. בטבלה שבתחילת הדוח הם מופיעים כ״ללא מענה״.</p>}
             {canShareFile(pdf.blob, pdf.name) && (
               <button className="btn-primary big" onClick={() => sharePdf(pdf.blob, pdf.name).catch(() => {})}>
                 📤 שתף (וואטסאפ / מייל)
               </button>
             )}
             <button className="btn-secondary big" onClick={() => downloadPdf(pdf.blob, pdf.name)}>⬇ הורד PDF</button>
-            <button className="btn-text" onClick={() => setPdf(null)}>סגור</button>
+            <button className="btn-text" onClick={closeWindow}>סגור</button>
           </div>
         </div>
       )}

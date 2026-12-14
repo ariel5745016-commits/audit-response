@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { QUICK_PHRASES, STATUS_LABEL, uid, type Finding, type FindingResponse, type Photo, type Status } from '../model';
+import { MAX_NOTE, QUICK_PHRASES, STATUS_LABEL, uid, type Finding, type FindingResponse, type Photo, type Status } from '../model';
 import { resizeImage } from '../image';
 import { Originals } from './Originals';
 import { useBlobUrl } from './useBlobUrl';
@@ -35,12 +35,18 @@ export function FindingSheet({ finding: f, resp, onChange, onClose }: Props) {
     setBusy(true);
     try {
       const photos: Photo[] = [];
-      for (const file of Array.from(files)) photos.push({ id: uid(), blob: await resizeImage(file) });
+      const failed: string[] = [];
+      for (const file of Array.from(files)) {
+        try {
+          photos.push({ id: uid(), blob: await resizeImage(file) });
+        } catch (e) {
+          console.error(e);
+          failed.push(file.name);
+        }
+      }
       // A photo marks the finding as done, unless the user already chose another status.
-      onChange((r) => ({ ...r, photos: [...r.photos, ...photos], status: r.status ?? 'done', answeredAt: stamp() }), true);
-    } catch (e) {
-      console.error(e);
-      alert('לא הצלחתי לטעון את התמונה.');
+      if (photos.length) onChange((r) => ({ ...r, photos: [...r.photos, ...photos], status: r.status ?? 'done', answeredAt: stamp() }), true);
+      if (failed.length) alert(`לא הצלחתי לטעון: ${failed.join(', ')}. נסה לשמור את התמונה כ-JPG ולהוסיף שוב.`);
     } finally {
       setBusy(false);
       if (camera.current) camera.current.value = '';
@@ -52,7 +58,7 @@ export function FindingSheet({ finding: f, resp, onChange, onClose }: Props) {
   const setStatus = (s: Status) =>
     onChange((r) => ({ ...r, status: r.status === s ? undefined : s, answeredAt: stamp() }), true);
   const setNote = (note: string) => onChange((r) => ({ ...r, note, answeredAt: stamp() }));
-  const addPhrase = (p: string) => onChange((r) => ({ ...r, note: `${r.note.trim()} ${p}`.trim(), answeredAt: stamp() }), true);
+  const addPhrase = (p: string) => onChange((r) => ({ ...r, note: `${r.note.trim()} ${p}`.trim().slice(0, MAX_NOTE), answeredAt: stamp() }), true);
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
@@ -97,7 +103,8 @@ export function FindingSheet({ finding: f, resp, onChange, onClose }: Props) {
           ))}
         </div>
 
-        <textarea className="note" rows={3} placeholder="הערה (לא חובה)" value={resp.note} onChange={(e) => setNote(e.target.value)} />
+        <textarea className="note" rows={3} maxLength={MAX_NOTE} placeholder="הערה (לא חובה)" value={resp.note} onChange={(e) => setNote(e.target.value)} />
+        {resp.note.length >= MAX_NOTE && <p className="notice">ההערה הגיעה לאורך המרבי ({MAX_NOTE} תווים). טקסט נוסף לא יישמר.</p>}
         <div className="phrases">
           {QUICK_PHRASES.map((p) => (
             <button key={p} className="chip" onClick={() => addPhrase(p)}>{p}</button>

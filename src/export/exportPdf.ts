@@ -12,6 +12,9 @@ const PAD = 40;
 export const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
+/** The summary column is narrow and a row cannot cross pages; the whole note is written beside the finding. */
+const shortNote = (note: string) => (note.length > 300 ? `${note.slice(0, 270).trimEnd()}… (ההמשך במענה לממצא)` : note);
+
 export const fmtIso = (iso?: string) => (iso ? formatDate(new Date(iso)) : '');
 
 export function el(html: string): HTMLElement {
@@ -95,7 +98,7 @@ async function buildBlocks(r: Report, opts: ExportOptions): Promise<{ blocks: HT
           <td class="c">${esc(f.dueDate)}</td>
           <td class="c">${f.isRepeat ? `כן (${f.repeatCount})` : 'לא'}</td>
           <td class="c st ${st ?? 'none'}">${st ? STATUS_LABEL[st] : 'ללא מענה'}</td>
-          <td class="xp-note">${esc(resp?.note ?? '')}</td>
+          <td class="xp-note">${esc(shortNote(resp?.note ?? ''))}</td>
         </tr></table>
       </div>`),
     );

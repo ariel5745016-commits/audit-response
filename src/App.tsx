@@ -38,6 +38,19 @@ export default function App() {
     };
   }, [route]);
 
+  // The same report may have been answered in another tab: show that version instead of writing over it.
+  useEffect(() => {
+    if (route.name !== 'report') return;
+    const onShow = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const stored = await getReport(route.id);
+      // `report` is what was on screen when the tab came back; anything typed since then wins.
+      if (stored) setReport((cur) => (cur === report && JSON.stringify(cur) !== JSON.stringify(stored) ? stored : cur));
+    };
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, [route, report]);
+
   // A photo or an AI answer that arrives after the user moved on must not bring the old report back.
   const onChange = (r: Report) => setReport((cur) => (cur?.id === r.id ? r : cur));
   const screen = () => {
