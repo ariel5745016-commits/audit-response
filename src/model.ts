@@ -46,6 +46,8 @@ export interface Report {
   findings: Finding[];
   /** Doubts raised while reading the PDF, shown on the confirm screen. */
   warnings?: string[];
+  /** The PDF has pictures of pages and no text, so nothing can be read from it. */
+  scanned?: boolean;
   responses: Record<string, FindingResponse>;
 }
 

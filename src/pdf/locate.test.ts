@@ -16,7 +16,7 @@ beforeAll(async () => {
   const doc = await getDocument({ data: new Uint8Array(fs.readFileSync(SAMPLE)) }).promise;
   const raw = await extractItems(doc, OPS as unknown as Record<string, number>);
   pages = buildLayout(raw);
-  regions = locateTemplateFindings(pages, parseReport(raw).findings);
+  regions = locateTemplateFindings(pages, parseReport(pages).findings).findings.map((f) => f.region);
 }, 60000);
 
 describe('locating findings on the original pages', () => {

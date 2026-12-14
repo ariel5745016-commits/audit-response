@@ -1,10 +1,11 @@
 import type { RawPage } from './extractItems';
+import { toLines } from './parseReport';
 import type { PageLayout, Pos, Rect, Region } from './types';
 
 /** Approximate glyph extent around a baseline, in points. */
 export const ASCENT = 10;
 export const DESCENT = 4;
-const MIN_PHOTO = 40;
+const MIN_PHOTO = 30;
 
 const near = (a: number, b: number, tol = 2) => Math.abs(a - b) <= tol;
 
@@ -25,58 +26,78 @@ function findBorders(p: RawPage): number[] {
   return out;
 }
 
+interface Line { top: number; bottom: number; y: number; text: string }
+
+/** Lines of text on a page, top to bottom. */
+const linesOf = (p: RawPage): Line[] =>
+  toLines(p.items).map((l) => ({ y: l[0].y, top: l[0].y - ASCENT, bottom: l[0].y + DESCENT, text: l.map((i) => i.str.trim()).join(' ') }));
+
 /** Detect the page furniture that repeats on most pages, and keep only real photos. */
 export function buildLayout(pages: RawPage[]): PageLayout[] {
-  const need = Math.max(3, Math.ceil(pages.length / 2));
-  const key = (s: string) => s.replace(/\d+/g, '#').trim();
-
-  const textCount = new Map<string, number>();
-  const textKeys = (p: RawPage, i: { y: number; str: string }) => `${key(i.str)}@${Math.round(i.y / 3)}/${Math.round(p.height)}`;
-  for (const p of pages)
-    for (const k of new Set(p.items.filter((i) => i.str.trim()).map((i) => textKeys(p, i))))
-      textCount.set(k, (textCount.get(k) ?? 0) + 1);
-
-  // In a very short document the last page often lacks the footer, so two pages are enough there.
-  // Whole lines are compared, because single table words do repeat at the same height.
-  const lineKey = (p: RawPage, y: number) =>
-    `${key(p.items.filter((i) => Math.abs(i.y - y) <= 3).map((i) => i.str).join(' '))}@${Math.round(y / 3)}`;
-  const shortFooter = (p: RawPage, y: number) =>
-    pages.length <= 3 && y > p.height * 0.85 && pages.some((q) => q !== p && q.items.some((i) => i.str.trim() && lineKey(q, i.y) === lineKey(p, y)));
-
+  const need = Math.max(2, Math.ceil(pages.length / 2));
+  const lines = pages.map(linesOf);
+  const byText = new Map<string, { page: number; y: number; height: number; text: string }[]>();
+  const key = (s: string) => s.replace(/\d+/g, '#');
+  pages.forEach((p, n) => {
+    for (const l of lines[n]) byText.set(key(l.text), [...(byText.get(key(l.text)) ?? []), { page: p.page, y: l.y, height: p.height, text: l.text }]);
+  });
+  // Whole lines are compared, because single words and row numbers do repeat at the same height.
+  // The numbers in them must repeat too, or count the pages: "סעיף 2.1" and "סעיף 3.4" are two findings.
+  const lineRepeats = (p: RawPage, l: Line) => {
+    const same = byText.get(key(l.text))!.filter((o) => near(o.y, l.y, 3) && near(o.height, p.height));
+    const countsPages = (shift: number) => {
+      const own = same.filter((o) => o.text.split(/\D+/).includes(String(o.page + shift)));
+      return own.some((o) => o.page === p.page) && own.length >= need;
+    };
+    return same.filter((o) => o.text === l.text).length >= need || [0, -1, 1, -2, 2].some(countsPages);
+  };
   const imageRepeats = (r: Rect) =>
     pages.filter((p) => p.rawImages.some((q) => near(q.x, r.x) && near(q.y, r.y) && near(q.w, r.w) && near(q.h, r.h))).length;
 
-  return pages.map((p) => {
-    const repeatedImages = new Set(p.rawImages.filter((r) => imageRepeats(r) >= need));
-    const furniture = [
-      ...p.items
-        .filter((i) => i.str.trim() && (textCount.get(textKeys(p, i)) ?? 0) >= need)
-        .map((i) => ({ top: i.y - ASCENT, bottom: i.y + DESCENT })),
-      ...[...repeatedImages].map((r) => ({ top: r.y, bottom: r.y + r.h })),
+  // Photos that open a page also share their place, but a logo is on (almost) every page.
+  // What is too small for a photo may be missing more often: the last page tends to have a shorter footer.
+  const isPhotoSize = (r: Rect) => r.w >= MIN_PHOTO && r.h >= MIN_PHOTO;
+  const needImage = (r: Rect) => (isPhotoSize(r) ? Math.ceil(pages.length * 0.8) : need);
+
+  return pages.map((p, n) => {
+    const images = p.rawImages
+      .filter((r) => r.w * r.h < p.width * p.height * 0.8) // a background is neither a photo nor furniture
+      .map((r) => ({ r, top: r.y, bottom: r.y + r.h, repeats: imageRepeats(r) }));
+    const parts = [
+      ...images.map((i) => ({ top: i.top, bottom: i.bottom, fixed: pages.length > 1 && i.repeats >= needImage(i.r) })),
+      ...lines[n].map((l) => ({ top: l.top, bottom: l.bottom, fixed: lineRepeats(p, l) })),
     ];
-    const heads = furniture.filter((f) => f.bottom < p.height * 0.25);
-    const feet = furniture.filter((f) => f.top > p.height * 0.75);
-    for (const i of p.items)
-      if (i.str.trim() && shortFooter(p, i.y)) feet.push({ top: i.y - ASCENT, bottom: i.y + DESCENT });
+    // Furniture is what repeats from the edge of the page inwards. The first other line ends it, so a photo or
+    // a table row that happens to sit at the same height on many pages is never taken for a header.
+    let headerBottom = 0;
+    for (const f of [...parts].sort((a, b) => a.top - b.top)) {
+      if (!f.fixed || f.bottom >= p.height * 0.25) break;
+      headerBottom = Math.max(headerBottom, f.bottom + 2);
+    }
+    let footerTop = p.height;
+    for (const f of [...parts].sort((a, b) => b.bottom - a.bottom)) {
+      if (!f.fixed || f.top <= p.height * 0.75) break;
+      footerTop = Math.min(footerTop, f.top - 1);
+    }
     const borders = findBorders(p);
-    let footerTop = feet.length ? Math.min(...feet.map((f) => f.top)) - 1 : p.height;
     // A rule drawn right above the footer belongs to it, unless it closes a table row or a frame.
     const closes = (y: number) => p.shapes.some((s) => s.h > 8 && Math.abs(s.y + s.h - y) < 2);
     const rule = borders.find((y) => y < footerTop && y > footerTop - 14 && !closes(y) && !p.items.some((i) => i.str.trim() && i.y > y && i.y < footerTop));
-    if (feet.length && rule !== undefined) footerTop = rule - 1;
+    if (footerTop < p.height && rule !== undefined) footerTop = rule - 1;
     return {
       page: p.page,
       width: p.width,
       height: p.height,
       items: p.items,
       editable: !p.rotated,
-      headerBottom: heads.length ? Math.max(...heads.map((f) => f.bottom)) + 2 : 0,
+      headerBottom,
       footerTop,
       shapes: p.shapes,
       borders: borders.filter((y) => y < footerTop),
-      images: p.rawImages.filter(
-        (r) => !repeatedImages.has(r) && r.w >= MIN_PHOTO && r.h >= MIN_PHOTO && r.w * r.h < p.width * p.height * 0.8,
-      ),
+      images: images
+        .filter((i) => i.bottom > headerBottom && i.top < footerTop && isPhotoSize(i.r))
+        .filter((i) => i.repeats < Math.max(3, pages.length * 0.9)) // a watermark
+        .map((i) => i.r),
     };
   });
 }

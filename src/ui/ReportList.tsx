@@ -3,9 +3,15 @@ import { summarize, uid, type Report } from '../model';
 import { deleteReport, listReports, saveReport, saveSource } from '../store';
 import { ProgressBar } from './ProgressBar';
 
+/** Safari clears a site's data after a week without visits, but not that of an app on the home screen. */
+const inIosBrowser =
+  (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) &&
+  !matchMedia('(display-mode: standalone)').matches;
+
 export function ReportList() {
   const [reports, setReports] = useState<Report[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null);
 
@@ -20,7 +26,7 @@ export function ReportList() {
     setError('');
     try {
       const { parsePdfFile } = await import('../pdf/loadPdf');
-      const parsed = await parsePdfFile(file);
+      const parsed = await parsePdfFile(file, setProgress);
       const r: Report = {
         id: uid(),
         createdAt: new Date().toISOString(),
@@ -29,16 +35,25 @@ export function ReportList() {
         header: parsed.header,
         findings: parsed.findings.map((f) => ({ ...f, id: uid() })),
         warnings: parsed.warnings,
+        scanned: parsed.scanned,
         responses: {},
       };
       await saveSource(r.id, file);
-      await saveReport(r);
+      await saveReport(r).catch(async (e) => {
+        await deleteReport(r.id); // nothing was answered yet, so leave no half of it behind
+        throw e;
+      });
       location.hash = `#/r/${r.id}`;
     } catch (e) {
       console.error(e);
-      setError('לא הצלחתי לקרוא את הקובץ. ודא שזה קובץ PDF תקין ולא נעול בסיסמה.');
+      setError(
+        e instanceof DOMException && e.name === 'QuotaExceededError'
+          ? 'אין מספיק מקום פנוי במכשיר לשמירת הדוח. מחק דוח ישן או פנה מקום, ונסה שוב.'
+          : 'לא הצלחתי לקרוא את הקובץ. ודא שזה קובץ PDF תקין ולא נעול בסיסמה.',
+      );
     } finally {
       setBusy(false);
+      setProgress(0);
       if (input.current) input.current.value = '';
     }
   }
@@ -56,10 +71,15 @@ export function ReportList() {
       </header>
       <main className="content">
         <button className="btn-primary big" disabled={busy} onClick={() => input.current?.click()}>
-          {busy ? 'קורא את הדוח…' : '＋ העלה דוח PDF'}
+          {busy ? `קורא את הדוח… ${Math.round(progress * 100)}%` : '＋ העלה דוח PDF'}
         </button>
         <input ref={input} type="file" accept="application/pdf" hidden onChange={(e) => onFile(e.target.files?.[0])} />
         {error && <p className="error">{error}</p>}
+        {inIosBrowser && (
+          <p className="notice">
+            באייפון ובאייפד: לפני העלאת הדוח הראשון, הוסף את האתר למסך הבית (כפתור השיתוף, ואז ״הוסף למסך הבית״) ועבוד משם. בדפדפן עצמו, Safari עלול למחוק את הדוחות אחרי שבוע בלי כניסה לאתר.
+          </p>
+        )}
 
         {reports && reports.length === 0 && <p className="empty">עדיין אין דוחות. העלה את הדוח הראשון.</p>}
         <ul className="report-list">

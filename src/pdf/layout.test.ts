@@ -25,7 +25,10 @@ describe('Hebrew text repair', () => {
 });
 
 describe('summary table', () => {
-  const head = [t(300, 165, 'הליקוי'), t(250, 165, 'תאריך'), t(242, 177, 'נדרש')];
+  const head = [
+    t(500, 165, 'מספר', 24), t(456, 165, 'סוג', 14), t(387, 165, 'אחראי', 27), t(329, 165, 'תיאור', 24), t(300, 165, 'הליקוי', 26),
+    t(252, 165, 'תאריך', 27), t(196, 165, 'האם', 18), t(117, 165, 'מספר', 24), t(242, 177, 'נדרש', 22),
+  ];
   const row = (y: number, n: number) => [t(509, y, String(n), 5), t(230, y, '01.02.2030', 47)];
   it('keeps the first finding when it repeats a heading word, and the order of a row split between pages', () => {
     const { findings } = parseReport([

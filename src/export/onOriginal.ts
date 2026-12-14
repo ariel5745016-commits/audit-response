@@ -1,11 +1,10 @@
-import html2canvas from 'html2canvas';
 import { PDFDocument, rgb, type PDFEmbeddedPage, type PDFImage, type PDFPage } from '@cantoo/pdf-lib';
 import { STATUS_LABEL, type Finding, type FindingResponse, type Report, type Status } from '../model';
 import { resizeImage } from '../image';
 import { readLayout } from '../pdf/loadPdf';
 import { snapRegion } from '../pdf/layout';
 import type { PageLayout, Rect } from '../pdf/types';
-import { el, esc, fmtIso, renderPages, waitImages } from './exportPdf';
+import { el, esc, fmtIso, paint, renderPages, waitImages } from './exportPdf';
 import { boxBelow, boxInArea, contentEnd, cutPage, freeAreas, PAD, type Box } from './plan';
 
 const PX = 96 / 72; // CSS px per PDF point
@@ -43,7 +42,7 @@ async function renderHead(doc: PDFDocument, a: Answer, widthPt: number): Promise
   document.body.appendChild(root);
   try {
     await waitImages(root);
-    const canvas = await html2canvas(node, { scale: 3, backgroundColor: null, logging: false });
+    const canvas = await paint(node, 3, null);
     const image = await doc.embedPng(canvas.toDataURL('image/png'));
     return { image, w: widthPt, h: (widthPt * canvas.height) / canvas.width };
   } finally {
@@ -66,7 +65,7 @@ function drawAnswer(page: PDFPage, origin: { x: number; top: number }, x: number
  * Write the answers onto the original PDF: next to the auditor's photo when there is room there,
  * otherwise in a box right below the finding, pushing the rest of the page down.
  */
-export async function exportOnOriginal(r: Report, source: Blob): Promise<Blob> {
+export async function exportOnOriginal(r: Report, source: Blob, onProgress: (done: number, total: number) => void = () => {}): Promise<Blob> {
   const pages = await readLayout(source);
   const doc = await PDFDocument.load(await source.arrayBuffer(), { updateMetadata: false, password: '' });
   const docPages = doc.getPages();
@@ -87,7 +86,8 @@ export async function exportOnOriginal(r: Report, source: Blob): Promise<Blob> {
   const taken = new Map<number, Rect[]>();
   const overlays: { page: number; x: number; y: number; box: Box; head: Head; answer: Answer }[] = [];
   const below: { page: number; y: number; box: Box; head: Head; answer: Answer }[] = [];
-  for (const f of placed) {
+  for (const [n, f] of placed.entries()) {
+    onProgress(n, placed.length);
     const resp = r.responses[f.id];
     const photos: PDFImage[] = [];
     for (const p of resp.photos) photos.push(await doc.embedJpg(await (await resizeImage(p.blob, 1100)).arrayBuffer()));

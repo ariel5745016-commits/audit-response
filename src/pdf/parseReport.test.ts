@@ -4,6 +4,7 @@ import path from 'node:path';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseReport, type ParsedReport } from './parseReport';
 import { extractItems } from './extractItems';
+import { buildLayout } from './layout';
 
 // The sample is a real report, so both the PDF and the values expected from it stay outside this repository.
 const SAMPLE = path.resolve(__dirname, '../../../sample.pdf');
@@ -25,7 +26,7 @@ beforeAll(async () => {
   exp = JSON.parse(fs.readFileSync(EXPECTED, 'utf8'));
   const data = new Uint8Array(fs.readFileSync(SAMPLE));
   const doc = await getDocument({ data }).promise;
-  r = parseReport(await extractItems(doc));
+  r = parseReport(buildLayout(await extractItems(doc)));
 }, 60000);
 
 describe('parseReport on sample', () => {

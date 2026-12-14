@@ -7,7 +7,7 @@ import { useBlobUrl } from './useBlobUrl';
 interface Props {
   finding: Finding;
   resp: FindingResponse;
-  onChange: (r: FindingResponse, immediate?: boolean) => void;
+  onChange: (change: (r: FindingResponse) => FindingResponse, immediate?: boolean) => void;
   onClose: () => void;
 }
 
@@ -36,7 +36,8 @@ export function FindingSheet({ finding: f, resp, onChange, onClose }: Props) {
     try {
       const photos: Photo[] = [];
       for (const file of Array.from(files)) photos.push({ id: uid(), blob: await resizeImage(file) });
-      onChange({ ...resp, photos: [...resp.photos, ...photos], status: 'done', answeredAt: stamp() }, true);
+      // A photo marks the finding as done, unless the user already chose another status.
+      onChange((r) => ({ ...r, photos: [...r.photos, ...photos], status: r.status ?? 'done', answeredAt: stamp() }), true);
     } catch (e) {
       console.error(e);
       alert('לא הצלחתי לטעון את התמונה.');
@@ -47,14 +48,11 @@ export function FindingSheet({ finding: f, resp, onChange, onClose }: Props) {
     }
   }
 
-  const removePhoto = (id: string) => onChange({ ...resp, photos: resp.photos.filter((p) => p.id !== id) }, true);
+  const removePhoto = (id: string) => onChange((r) => ({ ...r, photos: r.photos.filter((p) => p.id !== id) }), true);
   const setStatus = (s: Status) =>
-    onChange({ ...resp, status: resp.status === s ? undefined : s, answeredAt: stamp() }, true);
-  const setNote = (note: string) => onChange({ ...resp, note, answeredAt: stamp() });
-  const addPhrase = (p: string) => {
-    const note = resp.note.trim() ? `${resp.note.trim()} ${p}` : p;
-    onChange({ ...resp, note, answeredAt: stamp() }, true);
-  };
+    onChange((r) => ({ ...r, status: r.status === s ? undefined : s, answeredAt: stamp() }), true);
+  const setNote = (note: string) => onChange((r) => ({ ...r, note, answeredAt: stamp() }));
+  const addPhrase = (p: string) => onChange((r) => ({ ...r, note: `${r.note.trim()} ${p}`.trim(), answeredAt: stamp() }), true);
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>

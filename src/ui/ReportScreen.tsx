@@ -22,13 +22,14 @@ export function ReportScreen({ report, onChange }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [progress, setProgress] = useState('');
   const [pdf, setPdf] = useState<{ blob: Blob; name: string; standalone: boolean } | null>(null);
   const saveTimer = useRef<number>(undefined);
   const pending = useRef<Report | null>(null);
 
   const flushSave = () => {
     clearTimeout(saveTimer.current);
-    if (pending.current) saveReport(pending.current);
+    if (pending.current) saveReport(pending.current).catch(() => {}); // App shows the failure
     pending.current = null;
   };
 
@@ -42,8 +43,12 @@ export function ReportScreen({ report, onChange }: Props) {
     };
   }, []);
 
-  const setResponse = (id: string, resp: FindingResponse, immediate = false) => {
-    const next = { ...report, responses: { ...report.responses, [id]: resp } };
+  // Photos take a while to process, and meanwhile other answers may change: always build on the latest version.
+  const latest = useRef(report);
+  const setResponse = (id: string, change: (r: FindingResponse) => FindingResponse, immediate = false) => {
+    const { responses } = latest.current;
+    const next = { ...latest.current, responses: { ...responses, [id]: change(responses[id] ?? emptyResponse()) } };
+    latest.current = next;
     onChange(next);
     pending.current = next;
     clearTimeout(saveTimer.current);
@@ -74,7 +79,7 @@ export function ReportScreen({ report, onChange }: Props) {
       if (source) {
         try {
           const { exportOnOriginal } = await import('../export/onOriginal');
-          blob = await exportOnOriginal(report, source);
+          blob = await exportOnOriginal(report, source, (done, total) => setProgress(` ${done}/${total}`));
         } catch (e) {
           // Some PDFs cannot be edited (damaged or restricted); the answer must still go out.
           console.error(e);
@@ -89,6 +94,7 @@ export function ReportScreen({ report, onChange }: Props) {
       alert('הפקת הדוח נכשלה. נסה שוב.');
     } finally {
       setExporting(false);
+      setProgress('');
     }
   }
 
@@ -124,15 +130,16 @@ export function ReportScreen({ report, onChange }: Props) {
 
       <footer className="bottombar">
         <button className="btn-primary big" disabled={exporting} onClick={onExport}>
-          {exporting ? 'מפיק דוח…' : '📄 הפק דוח מענה'}
+          {exporting ? `מפיק דוח…${progress}` : '📄 הפק דוח מענה'}
         </button>
       </footer>
 
       {open && (
         <FindingSheet
+          key={open.id}
           finding={open}
           resp={report.responses[open.id] ?? emptyResponse()}
-          onChange={(r, immediate) => setResponse(open.id, r, immediate)}
+          onChange={(change, immediate) => setResponse(open.id, change, immediate)}
           onClose={() => setOpenId(null)}
         />
       )}

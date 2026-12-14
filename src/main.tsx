@@ -5,6 +5,7 @@ import '@fontsource/heebo/500.css';
 import '@fontsource/heebo/700.css';
 import './index.css';
 import App from './App.tsx';
+import { enableOffline } from './offline';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -12,6 +13,4 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  addEventListener('load', () => navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js').catch(() => {}));
-}
+enableOffline();

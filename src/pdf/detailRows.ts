@@ -1,14 +1,13 @@
 import type { ParsedFinding } from './parseReport';
-import { tidyHebrew, toLines } from './parseReport';
+import { checklistStart, columnsOf, inCol, tidyHebrew, toLines, type Range } from './parseReport';
 import { ASCENT } from './layout';
-import type { PageLayout, Pos, Region, TextItem } from './types';
+import type { PageLayout, Pos, Region } from './types';
 
 const DATE = /^\d{1,2}\.\d{1,2}\.\d{4}$/;
-/** Columns of the finding rows on the checklist pages (the template is fixed). */
-const DATE_X_MAX = 150;
-const DESC_X = [172, 270] as const;
+/** Headings of the finding tables on the checklist pages. */
+const DETAIL_COLUMNS = [/^סוג/, /^סעיף/, /^אחראי/, /^תיאור/, /^תאריך/];
 
-interface Row { date: string; text: string; region: Region }
+interface Row { date: string; text: string; taskType: string; owner: string; region: Region }
 
 const words = (s: string) => new Set(s.replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter((w) => w.length > 1));
 
@@ -21,22 +20,32 @@ function similarity(a: string, b: string) {
   return common / Math.max(x.size, y.size);
 }
 
-/** Rows of the per-section finding tables that follow the summary table. */
-export function detailRows(pages: PageLayout[]): Row[] {
-  const first = pages.findIndex((p) => p.items.some((i) => i.y < 170 && /הבדיקות|שבוצעו/.test(i.str)));
-  if (first < 0) return [];
-  const body = pages.slice(first);
+/**
+ * Rows of the per-section finding tables that follow the summary table.
+ * `taskTypes` are the kinds of task in the summary: they mark a row whose date was left empty.
+ */
+export function detailRows(pages: PageLayout[], taskTypes: string[] = []): Row[] {
+  const from = checklistStart(pages);
+  if (!from) return [];
+  const body = pages.slice(from.page - 1);
+  const cols = body.flatMap((p) => toLines(p.items).map((l) => columnsOf(p, l, DETAIL_COLUMNS))).find((c) => c);
+  if (!cols) return [];
+  const [type, , owner, desc, due] = cols;
+  const kinds = new Set(taskTypes.map((t) => t.split(' ')[0]).filter(Boolean));
 
   // Everything that closes an open row: the next row, or the heading of the next checklist section.
   const starts: { pos: Pos; date: string }[] = [];
   const stops: Pos[] = [];
   for (const p of body) {
-    for (const i of p.items) {
-      if (i.y <= p.headerBottom || i.y >= p.footerTop) continue;
-      const s = i.str.trim();
-      if (DATE.test(s) && i.x < DATE_X_MAX) starts.push({ pos: { page: p.page, y: i.y - ASCENT - 1 }, date: s });
-      // The section title sits about 25pt above its "תאור" column heading.
-      if (s === 'תאור') stops.push({ page: p.page, y: Math.max(p.headerBottom, i.y - 40) });
+    for (const l of toLines(p.items)) {
+      const y = Math.min(...l.map((i) => i.y));
+      if (y <= p.headerBottom || y >= p.footerTop || (p.page === from.page && y <= from.y)) continue;
+      const pos = { page: p.page, y: y - ASCENT - 1 };
+      const date = l.find((i) => DATE.test(i.str.trim()) && inCol(i, due))?.str.trim() ?? '';
+      const isRow = l.some((i) => inCol(i, type) && kinds.has(i.str.trim().split(' ')[0])) && l.some((i) => inCol(i, desc));
+      if (date || isRow) starts.push({ pos, date });
+      // The section title sits about 25pt above its "מס' | תאור | הערה" heading.
+      if (/^מס\S*( \S)? תאור( הער|$)/.test(l.map((i) => i.str.trim()).join(' '))) stops.push({ page: p.page, y: Math.max(p.headerBottom, y - 40) });
     }
   }
   const last = body[body.length - 1];
@@ -48,27 +57,26 @@ export function detailRows(pages: PageLayout[]): Row[] {
     .sort((a, b) => order(a.pos, b.pos))
     .map(({ pos, date }) => {
       const end = limits.find((l) => order(l, pos) > 0) ?? docEnd;
-      const items: TextItem[][] = body
+      const items = body
         .filter((p) => p.page >= pos.page && p.page <= end.page)
-        .map((p) =>
-          p.items.filter((i) => {
-            const c = i.x + i.w / 2;
-            const top = p.page === pos.page ? pos.y : p.headerBottom;
-            const bottom = p.page === end.page ? end.y : p.footerTop;
-            return c >= DESC_X[0] && c < DESC_X[1] && i.y > top && i.y < bottom;
-          }),
-        );
-      const text = items
-        .flatMap((l) => toLines(l))
-        .map((l) => l.map((i) => i.str.trim()).join(' '))
-        .join(' ');
-      return { date, text: tidyHebrew(text), region: { start: pos, end } };
+        .flatMap((p) => {
+          const top = p.page === pos.page ? pos.y : p.headerBottom;
+          const bottom = p.page === end.page ? end.y : p.footerTop;
+          return toLines(p.items.filter((i) => i.y > top && i.y < bottom));
+        });
+      const cell = (col: Range) => tidyHebrew(items.map((l) => l.filter((i) => inCol(i, col)).map((i) => i.str.trim()).join(' ')).join(' '));
+      return { date, text: cell(desc), taskType: cell(type), owner: cell(owner), region: { start: pos, end } };
     });
 }
 
-/** Match each summary-table finding to its row on the checklist pages (best pairs first). */
-export function locateTemplateFindings(pages: PageLayout[], findings: ParsedFinding[]): (Region | undefined)[] {
-  const rows = detailRows(pages);
+export interface Located { findings: (ParsedFinding & { region?: Region })[]; warnings: string[] }
+
+/**
+ * Match each summary-table finding to its row on the checklist pages (best pairs first).
+ * A row that the summary does not list is added as a finding of its own, so nothing is left unanswered.
+ */
+export function locateTemplateFindings(pages: PageLayout[], findings: ParsedFinding[]): Located {
+  const rows = detailRows(pages, findings.map((f) => f.taskType));
   const pairs = findings.flatMap((f, fi) =>
     rows.map((r, ri) => ({ fi, ri, score: similarity(f.description, r.text) + (f.dueDate === r.date ? 0.2 : 0) })),
   );
@@ -82,5 +90,15 @@ export function locateTemplateFindings(pages: PageLayout[], findings: ParsedFind
   }
   // The summary sometimes lists the same finding twice while the body shows it once: share the row.
   for (const { fi, ri, score } of pairs) if (!out[fi] && score >= 1.2) out[fi] = rows[ri].region;
-  return out;
+
+  const last = Math.max(0, ...findings.map((f) => f.num));
+  const extra = rows
+    .filter((r, ri) => !used.has(ri) && r.text)
+    .map((r, i) => ({ num: last + 1 + i, taskType: r.taskType, owner: r.owner, description: r.text, dueDate: r.date, isRepeat: false, repeatCount: 0, region: r.region }));
+  const warnings = !extra.length
+    ? []
+    : findings.length
+      ? [`בגוף הדוח נמצאו ליקויים שלא מופיעים בטבלת הסיכום. הם נוספו בסוף הרשימה: ${extra.map((f) => f.num).join(', ')}.`]
+      : ['לא נמצאה בדוח טבלת סיכום. הממצאים נאספו מגוף הדוח.'];
+  return { findings: [...findings.map((f, i) => ({ ...f, region: out[i] })), ...extra], warnings };
 }

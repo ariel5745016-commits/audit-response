@@ -90,7 +90,10 @@ export function toReadingOrder(str: string): string {
   return (str.match(/%?\d+(?:[.,:/\\-]\d+)*%?|\s+|[^\d\s]/g) ?? [str]).reverse().join('');
 }
 
-export async function extractItems(doc: Doc, OPS?: Record<string, number>): Promise<RawPage[]> {
+/** Called with the finished part of the work, from 0 to 1. */
+export type Progress = (part: number) => void;
+
+export async function extractItems(doc: Doc, OPS?: Record<string, number>, onProgress?: Progress): Promise<RawPage[]> {
   const out: RawPage[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
@@ -113,6 +116,7 @@ export async function extractItems(doc: Doc, OPS?: Record<string, number>): Prom
         }),
     });
     page.cleanup?.();
+    onProgress?.(n / doc.numPages);
   }
   return out;
 }

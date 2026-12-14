@@ -138,6 +138,13 @@ function newPage(r: Report, root: HTMLElement) {
   return page;
 }
 
+/**
+ * Turn an element into a picture. html2canvas copies the whole document every time,
+ * so everything else on the page is left out: with a long report that is most of the work.
+ */
+export const paint = (node: HTMLElement, scale: number, backgroundColor: string | null) =>
+  html2canvas(node, { scale, backgroundColor, logging: false, ignoreElements: (e) => !document.head.contains(e) && !e.contains(node) && !node.contains(e) });
+
 export async function waitImages(root: HTMLElement) {
   await Promise.all(
     Array.from(root.querySelectorAll('img')).map((img) =>
@@ -207,7 +214,7 @@ export async function renderPages(r: Report, opts: ExportOptions): Promise<{ pdf
     const pages = paginate(r, root, blocks, tableHead, opts.pageNumbers);
     const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
     for (let i = 0; i < pages.length; i++) {
-      const canvas = await html2canvas(pages[i], { scale: 2, backgroundColor: '#ffffff', logging: false });
+      const canvas = await paint(pages[i], 2, '#ffffff');
       if (i > 0) pdf.addPage();
       pdf.addImage(canvas.toDataURL('image/jpeg', 0.85), 'JPEG', 0, 0, 210, 297);
     }

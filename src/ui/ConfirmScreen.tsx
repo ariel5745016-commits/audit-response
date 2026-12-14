@@ -8,7 +8,7 @@ interface Props { report: Report; onChange: (r: Report) => void }
 export function ConfirmScreen({ report, onChange }: Props) {
   const update = (r: Report) => {
     onChange(r);
-    saveReport(r);
+    saveReport(r).catch(() => {}); // App shows the failure
   };
   const setHeader = (k: keyof ReportHeader, v: string) => update({ ...report, header: { ...report.header, [k]: v } });
   const setFinding = (id: string, patch: Partial<Finding>) =>
@@ -55,6 +55,13 @@ export function ConfirmScreen({ report, onChange }: Props) {
               <AiPanel report={report} onResult={update} />
             </details>
           </>
+        ) : report.scanned ? (
+          <section className="card">
+            <h2 className="ai-title">הדוח סרוק, ואין בו טקסט</h2>
+            <p className="hint">
+              הקובץ מכיל תמונות של העמודים, ולכן אי אפשר לזהות בו ממצאים. בקש מעורך הדוח את קובץ ה-PDF המקורי. אפשר גם להוסיף את הממצאים ידנית בתחתית המסך.
+            </p>
+          </section>
         ) : (
           <section className="card">
             <h2 className="ai-title">{h.auditType ? 'לא נמצאו בדוח ממצאים לטיפול' : 'הדוח בתבנית לא מוכרת'}</h2>

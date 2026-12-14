@@ -1,17 +1,17 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { ReportHeader } from '../model';
-import { extractItems } from './extractItems';
+import { extractItems, type Progress } from './extractItems';
 import { buildLayout, regionImages } from './layout';
 import { locateTemplateFindings } from './detailRows';
-import { parseReport, type ParsedFinding } from './parseReport';
+import { firstReport, parseReport, type ParsedFinding } from './parseReport';
 import { readKnownTemplate } from './templates';
 import type { PageLayout, Region } from './types';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export interface LoadedFinding extends ParsedFinding { region?: Region; originals?: Blob[] }
-export interface LoadedReport { header: ReportHeader; findings: LoadedFinding[]; warnings: string[] }
+export interface LoadedReport { header: ReportHeader; findings: LoadedFinding[]; warnings: string[]; scanned?: boolean }
 
 async function withDoc<T>(file: Blob, fn: (doc: pdfjs.PDFDocumentProxy) => Promise<T>): Promise<T> {
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
@@ -22,22 +22,31 @@ async function withDoc<T>(file: Blob, fn: (doc: pdfjs.PDFDocumentProxy) => Promi
   }
 }
 
-const layoutOf = async (doc: pdfjs.PDFDocumentProxy) =>
-  buildLayout(await extractItems(doc, pdfjs.OPS as unknown as Record<string, number>));
+const layoutOf = async (doc: pdfjs.PDFDocumentProxy, onProgress?: Progress) =>
+  buildLayout(await extractItems(doc, pdfjs.OPS as unknown as Record<string, number>, onProgress));
 
-export const readLayout = (file: Blob): Promise<PageLayout[]> => withDoc(file, layoutOf);
+export const readLayout = (file: Blob): Promise<PageLayout[]> => withDoc(file, (doc) => layoutOf(doc));
 
 /** Read a report in one of the known templates. Unknown templates come back with no findings and go to the AI screen. */
-export function parsePdfFile(file: Blob): Promise<LoadedReport> {
+export function parsePdfFile(file: Blob, onProgress: Progress = () => {}): Promise<LoadedReport> {
+  // Reading the pages and then cutting out the auditor's photos take about the same time.
+  const photos: Progress = (part) => onProgress(0.5 + part / 2);
   return withDoc(file, async (doc) => {
-    const pages = await layoutOf(doc);
+    const pages = await layoutOf(doc, (part) => onProgress(part / 2));
     const known = readKnownTemplate(pages);
-    if (known) return { ...known, findings: await addOriginals(doc, pages, known.findings) };
-    const { header, findings } = parseReport(pages);
+    if (known) return { ...known, findings: await addOriginals(doc, pages, known.findings, photos) };
+    const own = firstReport(pages);
+    const { header, findings: summary } = parseReport(own);
+    const { findings, warnings } = locateTemplateFindings(own, summary);
+    if (own.length < pages.length) warnings.unshift('בקובץ יש יותר מדוח אחד, ונקרא רק הראשון. כדי לענות על כולם, העלה כל דוח כקובץ נפרד.');
     // Header fields are read by position too, so they are only guesses in an unknown template.
-    if (!findings.length) return { header: { auditType: '', projectNumber: '', projectName: '', reportNumber: '', auditDate: '' }, findings: [], warnings: [] };
-    const regions = locateTemplateFindings(pages, findings);
-    return { header, findings: await addOriginals(doc, pages, findings.map((f, i) => ({ ...f, region: regions[i] }))), warnings: [] };
+    if (!findings.length) {
+      const letters = pages.reduce((n, p) => n + p.items.reduce((m, i) => m + (i.str.match(/\p{L}/gu)?.length ?? 0), 0), 0);
+      // A scan may carry a few letters, such as a stamp added to every page.
+      const scanned = letters < 30 * pages.length;
+      return { header: { auditType: '', projectNumber: '', projectName: '', reportNumber: '', auditDate: '' }, findings: [], warnings: [], scanned };
+    }
+    return { header, findings: await addOriginals(doc, pages, findings, photos), warnings };
   });
 }
 
@@ -47,10 +56,12 @@ export const attachOriginals = (file: Blob, pages: PageLayout[], findings: Loade
 
 const SCALE = 2.5;
 
-async function addOriginals(doc: pdfjs.PDFDocumentProxy, pages: PageLayout[], findings: LoadedFinding[]) {
+async function addOriginals(doc: pdfjs.PDFDocumentProxy, pages: PageLayout[], findings: LoadedFinding[], onProgress?: Progress) {
   const wanted = findings.map((f) => (f.region ? regionImages(pages, f.region) : []));
   const out: Blob[][] = wanted.map(() => []);
-  for (const n of new Set(wanted.flat().map((r) => r.page))) {
+  const numbers = [...new Set(wanted.flat().map((r) => r.page))];
+  for (const [done, n] of numbers.entries()) {
+    onProgress?.(done / numbers.length);
     const page = await doc.getPage(n);
     const viewport = page.getViewport({ scale: SCALE });
     const canvas = document.createElement('canvas');

@@ -68,6 +68,8 @@ function readSeverityTable(pages: PageLayout[], rows: Row[]): TemplateResult | n
   // Cells are aligned to the right edge of their column.
   const column = (i: TextItem) => edges.findLastIndex((e) => e + 3 >= right(i));
 
+  const iconWidth = (20 * pages[0].width) / 595;
+
   const findings: TemplateResult['findings'] = [];
   let open: { first: Row; num: number; items: TextItem[] } | null = null;
   const close = (next: Row | undefined) => {
@@ -77,14 +79,17 @@ function readSeverityTable(pages: PageLayout[], rows: Row[]): TemplateResult | n
     const cell = (n: number) => items.filter((i) => column(i) === n);
     if (needsNothing(textOf(cell(2)))) return;
     const body = toLines(cell(3));
-    const split = body.findIndex((l) => l.some((i) => /^(לטיפול|אחריות|לו"ז לביצוע):/.test(i.str.trim())));
+    // Three labels side by side close the cell; in a narrow column a label moves to the next line.
+    const LABEL = /^(לטיפול:|אחריות:|לו"ז)/;
+    const labelsIn = (l: TextItem[]) => l.filter((i) => LABEL.test(i.str.trim()));
+    const split = body.findIndex((l) => labelsIn(l).length > 1);
     const about = split < 0 ? body : body.slice(0, split);
     const details = split < 0 ? [] : body.slice(split).flat();
-    const labels = (split < 0 ? [] : body[split]).filter((i) => /:$/.test(i.str.trim()));
+    const labels = labelsIn(details).sort((a, b) => right(b) - right(a));
     // The value starts under the small icon that precedes its label.
     const under = (label: RegExp) => {
       const k = labels.findIndex((i) => label.test(i.str));
-      const own = details.filter((i) => !labels.includes(i) && labels.findLastIndex((l) => right(l) + 20 >= right(i)) === k);
+      const own = details.filter((i) => !labels.includes(i) && !/^לביצוע:/.test(i.str.trim()) && labels.findLastIndex((l) => right(l) + iconWidth >= right(i)) === k);
       return k < 0 ? '' : textOf(own.filter((i) => /[\p{L}\p{N}]/u.test(i.str)));
     };
     const due = under(/לו"ז/);
@@ -123,7 +128,7 @@ function readSeverityTable(pages: PageLayout[], rows: Row[]): TemplateResult | n
   const totals = intro.slice(intro.findIndex((r) => /^סיכום ממצאים/.test(line(r))) + 1).flatMap((r) => [...line(r).matchAll(/([^:|]+):\s*(\d+)/g)]);
   const declared = totals.length ? totals.reduce((n, [, label, v]) => n + (needsNothing(label) ? 0 : Number(v)), 0) : undefined;
   return {
-    header: { auditType: intro[0]?.cells[0] ?? '', projectNumber: '', projectName: value('שם האתר:'), reportNumber: '', auditDate: toDate(value('תאריך ביצוע:')) },
+    header: { auditType: intro[Math.max(0, intro.findIndex((r) => /^פרטים:/.test(line(r))) - 1)]?.cells[0] ?? '', projectNumber: '', projectName: value('שם האתר:'), reportNumber: '', auditDate: toDate(value('תאריך ביצוע:')) },
     findings,
     warnings: countWarning(declared, findings.length),
   };

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Report } from './model';
-import { getReport, requestPersistence } from './store';
+import { getReport, requestPersistence, saveState } from './store';
 import { ReportList } from './ui/ReportList';
 import { ConfirmScreen } from './ui/ConfirmScreen';
 import { ReportScreen } from './ui/ReportScreen';
@@ -15,6 +15,8 @@ function readRoute(): Route {
 export default function App() {
   const [route, setRoute] = useState<Route>(readRoute);
   const [report, setReport] = useState<Report | null>(null);
+
+  const saveFailed = useSyncExternalStore(saveState.subscribe, saveState.failed);
 
   useEffect(() => {
     requestPersistence();
@@ -36,8 +38,22 @@ export default function App() {
     };
   }, [route]);
 
-  if (route.name === 'list') return <ReportList />;
-  if (!report) return <div className="loading">טוען…</div>;
-  if (!report.confirmed) return <ConfirmScreen report={report} onChange={setReport} />;
-  return <ReportScreen report={report} onChange={setReport} />;
+  // A photo or an AI answer that arrives after the user moved on must not bring the old report back.
+  const onChange = (r: Report) => setReport((cur) => (cur?.id === r.id ? r : cur));
+  const screen = () => {
+    if (route.name === 'list') return <ReportList />;
+    if (report?.id !== route.id) return <div className="loading">טוען…</div>;
+    const Screen = report.confirmed ? ReportScreen : ConfirmScreen;
+    return <Screen key={report.id} report={report} onChange={onChange} />;
+  };
+  return (
+    <>
+      {saveFailed && (
+        <p className="save-failed" role="alert">
+          השינויים האחרונים לא נשמרו, כנראה כי אין מקום פנוי במכשיר. אל תסגור את הדף. מחק ברשימה דוח שכבר לא צריך, והשמירה תתבצע שוב.
+        </p>
+      )}
+      {screen()}
+    </>
+  );
 }

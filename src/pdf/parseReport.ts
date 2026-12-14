@@ -1,5 +1,5 @@
 import type { Finding, ReportHeader } from '../model';
-import type { PageItems, TextItem } from './types';
+import type { PageItems, PageLayout, Pos, TextItem } from './types';
 
 export type ParsedFinding = Omit<Finding, 'id'>;
 export interface ParsedReport { header: ReportHeader; findings: ParsedFinding[] }
@@ -21,10 +21,12 @@ export function toLines(items: TextItem[], tol = 3): TextItem[][] {
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 const lineText = (l: TextItem[]) => clean(l.map((i) => i.str.trim()).join(' '));
 
-function parseHeader(p: PageItems | undefined): ReportHeader {
+function parseHeader(pages: PageLayout[]): ReportHeader {
   const h: ReportHeader = { auditType: '', projectNumber: '', projectName: '', reportNumber: '', auditDate: '' };
+  const topOf = (p: PageLayout) => toLines(p.items.filter((i) => i.y < (p.headerBottom || 120))).map(lineText);
+  const p = pages.find((q) => topOf(q).some((l) => /דיווח/.test(l))) ?? pages[0]; // a cover letter may come first
   if (!p) return h;
-  const top = toLines(p.items.filter((i) => i.y < 120)).map(lineText);
+  const top = topOf(p);
   h.auditType = top[0] ?? '';
   const rest = top.slice(1).join(' ');
   const PROJECT = /PR\s?\d+/;
@@ -37,22 +39,40 @@ function parseHeader(p: PageItems | undefined): ReportHeader {
   return h;
 }
 
-/** Column x-ranges in PDF points from the left. The report template is fixed. */
-type Range = [number, number];
-const COLS = {
-  num: 480, // row-number column starts here
-  type: [425, 480] as Range,
-  owner: [365, 425] as Range,
-  desc: [270, 365] as Range,
-  date: [195, 270] as Range,
-  rep: [130, 195] as Range,
-  count: [40, 130] as Range,
-};
-
+export type Range = [number, number];
 const center = (i: TextItem) => i.x + i.w / 2;
-const inCol = (i: TextItem, [a, b]: Range) => center(i) >= a && center(i) < b;
+export const inCol = (i: TextItem, [a, b]: Range) => center(i) >= a && center(i) < b;
 const cellText = (items: TextItem[], col: Range) =>
   clean(toLines(items.filter((i) => inCol(i, col))).map(lineText).join(' '));
+
+/**
+ * Column ranges of a table, found by its heading: `names` lists a word of every column from right to left.
+ * The edges are the ruled lines between the headings or, without lines, the middle of the gap.
+ * Null when the line is not this table's heading.
+ */
+export function columnsOf(p: PageItems & { shapes?: PageLayout['shapes'] }, line: TextItem[], names: RegExp[]): Range[] | null {
+  const heads: { left: number; right: number }[] = [];
+  let k = 0;
+  for (const i of line) {
+    while (k < names.length && !names[k].test(i.str.trim())) {
+      // Another word of the heading found last ("תאריך סיום"), or not this table.
+      if (!heads.length) return null;
+      break;
+    }
+    if (k < names.length && names[k].test(i.str.trim())) {
+      heads.push({ left: i.x, right: i.x + i.w });
+      k++;
+    } else heads[heads.length - 1].left = Math.min(heads[heads.length - 1].left, i.x);
+  }
+  if (k < names.length) return null;
+  const y = line[0].y;
+  const rules = (p.shapes ?? []).filter((s) => s.w < 2 && s.h > 8 && s.y - 15 < y && s.y + s.h > y - 5).map((s) => s.x + s.w / 2);
+  const edges = heads.slice(1).map((h, n) => {
+    const [a, b] = [h.right, heads[n].left];
+    return rules.find((x) => x > a - 2 && x < b + 2) ?? (a + b) / 2;
+  });
+  return heads.map((_, n) => [edges[n] ?? 0, n ? edges[n - 1] : p.width]);
+}
 
 /** Repair artifacts of visual-order extraction in Hebrew text. */
 export function tidyHebrew(s: string): string {
@@ -70,51 +90,75 @@ export function tidyHebrew(s: string): string {
   );
 }
 
-const isTableHeaderPage = (p: PageItems) =>
-  p.items.some((i) => i.str.trim() === 'הליקוי' && i.y < 260) &&
-  p.items.some((i) => i.str.trim() === 'תאריך' && i.y < 260);
+/** Where the checklists start: the summary table ends there at the latest. */
+export function checklistStart(pages: PageLayout[]): Pos | null {
+  for (const p of pages) for (const l of toLines(p.items)) if (/^רשימת הבדיקות( שבוצעו)?:?$/.test(lineText(l))) return { page: p.page, y: l[0].y };
+  return null;
+}
 
-const isChecklistPage = (p: PageItems) =>
-  p.items.some((i) => i.y < 170 && /הבדיקות|שבוצעו/.test(i.str));
+const SUMMARY_COLUMNS = [/^מספר/, /^סוג/, /^אחראי/, /^תיאור/, /^תאריך/, /^האם/, /^מספר/];
 
-export function parseReport(pages: PageItems[]): ParsedReport {
-  const header = parseHeader(pages[0]);
+const summaryHeading = (p: PageLayout) =>
+  toLines(p.items).flatMap((l) => {
+    const cols = columnsOf(p, l, SUMMARY_COLUMNS);
+    return cols ? [{ y: l[0].y, cols }] : [];
+  })[0];
+
+/** The pages of the first report, when several reports were joined into one file. */
+export function firstReport(pages: PageLayout[]): PageLayout[] {
+  const stop = checklistStart(pages);
+  const next = stop ? pages.findIndex((p) => p.page > stop.page && summaryHeading(p)) : -1;
+  return next < 0 ? pages : pages.slice(0, next);
+}
+
+/** Read the numbered findings table at the start of the report. */
+export function parseReport(pages: PageLayout[]): ParsedReport {
+  const header = parseHeader(pages);
   const findings: ParsedFinding[] = [];
-  let inTable = false;
+  const stop = checklistStart(pages);
+  let cols: Range[] | null = null;
+  let ruled = false;
   // A row may continue across a page break: keep it open until the next anchor.
   let open: { num: number; page: number; items: TextItem[] } | null = null;
 
   const flush = () => {
-    if (!open) return;
+    if (!open || !cols) return;
     const it = open.items;
-    const count = Number(cellText(it, COLS.count).match(/\d+/)?.[0] ?? 0);
+    const [, type, owner, desc, date, rep, count] = cols;
+    const repeats = Number(cellText(it, count).match(/\d+/)?.[0] ?? 0);
     findings.push({
       num: open.num,
-      taskType: cellText(it, COLS.type),
-      owner: cellText(it, COLS.owner),
-      description: tidyHebrew(cellText(it, COLS.desc)),
-      dueDate: cellText(it, COLS.date).match(DATE_RE)?.[0] ?? '',
-      isRepeat: /כן/.test(cellText(it, COLS.rep)) || count > 0,
-      repeatCount: count,
+      taskType: cellText(it, type),
+      owner: cellText(it, owner),
+      description: tidyHebrew(cellText(it, desc)),
+      dueDate: cellText(it, date).match(DATE_RE)?.[0] ?? '',
+      isRepeat: /כן/.test(cellText(it, rep)) || repeats > 0,
+      repeatCount: repeats,
     });
     open = null;
   };
 
   for (const p of pages) {
-    if (isChecklistPage(p)) break;
-    const hasHeader = isTableHeaderPage(p);
-    if (hasHeader) inTable = true;
-    if (!inTable) continue;
-    // Body starts below the page title and, if present, below the column-header row.
-    let top = 115;
-    if (hasHeader) {
-      // The same words also appear in the findings, so look only above the first row number.
-      const firstRow = Math.min(...p.items.filter((i) => i.y > top && i.x >= COLS.num && /^\d+$/.test(i.str.trim())).map((i) => i.y));
-      const hdr = p.items.filter((i) => i.y < Math.min(260, firstRow - 3) && /^(המשימה|חזרות|נדרש|חוזר|ליקוי)$/.test(i.str.trim()));
-      top = Math.max(...hdr.map((i) => i.y)) + 5;
+    if (stop && p.page > stop.page) break;
+    let top = p.headerBottom || (p.page > 1 ? 115 : 0);
+    const heading = summaryHeading(p);
+    if (heading) cols = heading.cols;
+    if (!cols) continue;
+    const [num] = cols;
+    const isNumber = (i: TextItem) => inCol(i, num) && /^\d+$/.test(i.str.trim());
+    if (heading) {
+      // The heading takes a few lines, and its words also appear in the findings: it ends above the first row number.
+      const firstRow = Math.min(...p.items.filter((i) => i.y > heading.y && isNumber(i)).map((i) => i.y));
+      const words = p.items.filter((i) => i.y >= heading.y && i.y < Math.min(heading.y + 80, firstRow - 3) && /^(המשימה|חזרות|נדרש|חוזר|ליקוי|הליקוי|סגירת)$/.test(i.str.trim()));
+      top = Math.max(heading.y, ...words.map((i) => i.y)) + 5;
     }
-    const body = p.items.filter((i) => i.y > top && i.y < p.height - 30 && i.str.trim());
-    const anchors = body.filter((i) => i.x >= COLS.num && /^\d+$/.test(i.str.trim())).sort((a, b) => a.y - b.y);
+    // Text below the last ruled row is not part of the table.
+    const rules = p.shapes.filter((s) => s.w < 2 && s.h > 8 && s.y + s.h > top && Math.abs(s.x + s.w / 2 - num[0]) < 3);
+    if (ruled && !rules.length) break; // the table ended on the previous page
+    ruled = rules.length > 0;
+    const bottom = Math.min(stop?.page === p.page ? stop.y - 3 : Infinity, rules.length ? Math.max(...rules.map((s) => s.y + s.h)) + 2 : Infinity, p.footerTop, p.height - 30);
+    const body = p.items.filter((i) => i.y > top && i.y < bottom && i.str.trim());
+    const anchors = body.filter(isNumber).sort((a, b) => a.y - b.y);
     const firstY = anchors[0]?.y ?? Infinity;
     if (open) {
       // Keep the continuation below the row's first part when its lines are sorted by height.
