@@ -8,7 +8,13 @@ const inIosBrowser =
   (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) &&
   !matchMedia('(display-mode: standalone)').matches;
 
-export function ReportList() {
+interface Props {
+  /** Files dragged onto the window. */
+  dropped?: File[] | null;
+  onDroppedTaken?: () => void;
+}
+
+export function ReportList({ dropped, onDroppedTaken }: Props = {}) {
   const [reports, setReports] = useState<Report[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -58,6 +64,17 @@ export function ReportList() {
     }
   }
 
+  const taken = useRef<File[] | null>(null);
+  useEffect(() => {
+    if (!dropped || taken.current === dropped) return; // the same drop is opened once
+    taken.current = dropped;
+    onDroppedTaken?.();
+    if (busy) return;
+    const pdf = dropped.find((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+    if (!pdf) setError('אפשר לגרור לכאן רק קובץ PDF של דוח.');
+    else void onFile(pdf);
+  }, [dropped]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function onDelete(r: Report) {
     if (!confirm(`למחוק את דוח ${r.header.reportNumber || r.fileName}? כל המענים והתמונות יימחקו.`)) return;
     await deleteReport(r.id);
@@ -74,6 +91,7 @@ export function ReportList() {
           {busy ? `קורא את הדוח… ${Math.round(progress * 100)}%` : '＋ העלה דוח PDF'}
         </button>
         <input ref={input} type="file" accept="application/pdf" hidden onChange={(e) => onFile(e.target.files?.[0])} />
+        <p className="hint drag-hint">אפשר גם לגרור קובץ PDF לכאן</p>
         {error && <p className="error">{error}</p>}
         {inIosBrowser && (
           <p className="notice">
